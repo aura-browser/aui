@@ -80,17 +80,29 @@ validation. `aura-aui` 46 icons are hand-drawn vector strokes on a 24×24 grid
 
 ## Design languages & regional themes
 
-The renderer supports two design languages through `UiStyle` — **Material**
-(Material 3: tonal surfaces, pill controls, flat depth) and **Glass**
-(Liquid Glass: translucent rounded panels, smooth mesh gradients, specular
-rims, aurora glows) — combined with four `RegionStyle` palettes/configs:
-**Japanese** (default — 和風 sakura shoujo: blush pink, cream paper, lilac mist,
-rose ink, five-petal blossoms, seigaiha waves, soft sun), **Classic** (sage and
-paper), **Chinese** (新中式: rice paper, cinnabar seal, moon gate, clouds,
-ink-wash hills) and **British** (racing green, parchment, brass,
-whisper tartan, double rules and a crown crest). `ChromeTheme::new_styled`
-and `LayoutTheme::new_styled` carry both axes; `motifs.rs` provides the shared
-surface ornaments.
+The renderer supports three design languages through `UiStyle`:
+
+- **Vintage 1999 (default)** — a retro-futurist archive look: aged ivory paper,
+  ink-green desk and panels, vermilion wax-seal accents, antique brass rules and
+  verdigris light. Cormorant Garamond headings, Cinzel inscriptional capitals
+  for buttons/stamps, printed paper grain, halftone fades, astrolabe/compass
+  watermarks, art-nouveau corner curves, double-rule frames with brass corner
+  diamonds, ticket-like panels, engraved gauges and ink-block code cards.
+  Vintage uses its own archive palette in both light and dark mode.
+- **Material** — Material 3: tonal surfaces, pill controls, flat depth.
+- **Glass** — Liquid Glass: translucent rounded panels, smooth mesh gradients,
+  specular rims, aurora glows.
+
+Material and Glass combine with four `RegionStyle` palettes/configs:
+**Japanese** (和風 sakura shoujo: blush pink, cream paper, lilac mist, rose ink,
+five-petal blossoms, seigaiha waves, soft sun), **Classic** (sage and paper),
+**Chinese** (新中式: rice paper, cinnabar seal, moon gate, clouds, ink-wash
+hills) and **British** (racing green, parchment, brass, whisper tartan, double
+rules and a crown crest). `ChromeTheme::new_styled` and
+`LayoutTheme::new_styled` carry both axes; `motifs.rs` provides the shared
+surface ornaments (`paint_glass_rim`, `paint_rounded_gradient`,
+`paint_soft_glow`, `paint_watermark`, `paint_archive_frame`,
+`paint_paper_grain`).
 
 ## Fonts
 
@@ -98,9 +110,13 @@ Bundled in `assets/fonts/` under the SIL Open Font License 1.1 (license files
 included):
 
 - **Plus Jakarta Sans** — Regular / Medium / SemiBold / Bold / ExtraBold (UI + body text)
-- **Instrument Serif** — Regular / Italic (editorial display headings)
+- **Instrument Serif** — Regular / Italic (Material/Glass editorial display headings)
+- **Cormorant Garamond** — SemiBold / Bold / Medium Italic (Vintage display serif;
+  bundled instances remap digits to lining figures so `0` reads as zero)
+- **Cinzel** — SemiBold / Bold (Vintage inscriptional capitals for labels,
+  buttons, badges and chips)
 - **Liberation Serif** — Regular / Bold / Italic (British regional display serif)
-- Monospace uses egui's bundled *Hack*.
+- Monospace uses egui's bundled *Hack* (typewriter keys, URLs and annotations).
 
 A system CJK font is auto-detected for Chinese/Japanese/Korean fallback
 (`AURA_CJK_FONT=/path/to/font.ttf|ttc` overrides).

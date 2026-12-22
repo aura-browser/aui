@@ -169,7 +169,7 @@ AuraUI 使用与 Flutter 相近的**约束布局**：
 | `Spinner` | `size: 8..120 = 22`; `color` |
 | `ProgressBar` | `value: 0..1 = 0`; `color`; `height: 2..32 = 6`; `width`（默认 `fill`/120） |
 
-文本字重映射到 Plus Jakarta Sans 的 5 个静态字重（400/500/600/700/800）：≥750 → 800，≥650 → 700，≥550 → 600，≥450 → 500，其余 400。`sans` 的 `italic` 目前不单独渲染（没有捆绑斜体无衬线字体）；`serif`（Instrument Serif）支持 `italic`。
+文本字重映射到 Plus Jakarta Sans 的 5 个静态字重（400/500/600/700/800）：≥750 → 800，≥650 → 700，≥550 → 600，≥450 → 500，其余 400。`sans` 的 `italic` 目前不单独渲染（没有捆绑斜体无衬线字体）；`serif` 支持 `italic`（Vintage 使用 Cormorant Garamond，Material/Glass 使用 Instrument Serif 或 British 的 Liberation Serif）。Vintage 的 `Button` / `Badge` / `Chip` 自动使用 Cinzel 大写体并带轻微字距。
 
 **内置图标（46 个）**：`arrow-left`, `arrow-right`, `arrow-up-right`, `reload`, `x`, `plus`, `minus`, `search`, `home`, `star`, `star-filled`, `bookmark`, `clock`, `settings`, `sidebar`, `globe`, `lock`, `info`, `alert`, `check`, `chevron-left`, `chevron-right`, `chevron-down`, `chevron-up`, `book`, `leaf`, `sparkles`, `sun`, `moon`, `trash`, `copy`, `external`, `folder`, `compass`, `layers`, `edit`, `more`, `shield`, `code`, `terminal`, `image`, `play`, `pause`, `rotate`, `eye-off`, `keyboard`。它们是用 24×24 网格手绘的矢量笔画，不依赖图标字体或网络资源。
 
@@ -231,21 +231,23 @@ Lua 侧 `__aui_render()` 返回的树由 Rust 逐节点校验并转换为 `Widge
 
 每个页面渲染前，Lua 全局 `theme` 会设为当前主题表；内置页在主题切换后会自动重新渲染，外部页面的运行时也会更新 `theme` 并重新渲染。
 
+默认设计语言是 **Vintage 1999**（复古未来档案馆）：下表为它的亮/暗色令牌。Material 3 与 Liquid Glass 会按所选地域调色板（和風 / Classic / 新中式 / British）生成对应令牌；`ui_style` 为 `"vintage"` 时始终使用此档案调色板。字体方面，Vintage 的 `serif` 使用 Cormorant Garamond（已切换为等高数字），按钮、Badge、Chip 标签使用 Cinzel 大写体。
+
 | 键 | 亮色 | 暗色 | 用途 |
 | --- | --- | --- | --- |
-| `bg` | `#FAF8F3` | `#101713` | 页面底色（暖纸/墨绿黑） |
-| `surface` | `#FFFFFF` | `#17211C` | 卡片表面 |
-| `surface2` | `#F3F1EA` | `#1E2B24` | 次级表面、图标底 |
-| `text` | `#1C2A24` | `#ECF3EE` | 正文 |
-| `muted` | `#66766E` | `#93A79C` | 次要文字 |
-| `border` | `#E3DFD3` | `#2A3A32` | 边框/分隔 |
-| `accent` | `#2F6F5B` | `#7FC9AB` | 鼠尾草绿主色 |
-| `accentSoft` | `#E2F0E8` | `#1D3329` | 柔和高亮底 |
-| `accentInk` | `#1D4B3C` | `#D8F3E6` | 高亮底上的文字/图标 |
-| `warm` | `#E7A47A` | `#E9B68C` | 暖杏色点缀 / 提示 |
-| `danger` | `#BE4E38` | `#F08A72` | 危险操作 |
-| `onAccent` | `#FFFFFF` | `#0D1F17` | 主色按钮上的文字 |
-| `sky` | `#DCEAF0` | `#22404B` | 冷色辅助底 |
+| `bg` | `#EFE4CC` | `#111917` | 页面/羊皮纸底色 |
+| `surface` | `#F7EFDC` | `#172320` | 卡片表面、墨绿面板 |
+| `surface2` | `#E4D5B7` | `#1E2D28` | 次级表面、图标底 |
+| `text` | `#20261F` | `#EFE4CC` | 正文（墨色/羊皮纸色） |
+| `muted` | `#6E6049` | `#AC9D80` | 次要文字 |
+| `border` | `#B9A37D` | `#3B473E` | 边框/分隔 |
+| `accent` | `#A43A28` | `#D15E43` | 朱砂/朱红印章色 |
+| `accentSoft` | `#EBD2BF` | `#36241F` | 柔和高亮底 |
+| `accentInk` | `#6B1F16` | `#F2C6A6` | 高亮底上的文字/图标 |
+| `warm` | `#AD8647` | `#CBA35E` | 古铜/黄铜点缀 |
+| `danger` | `#A62C21` | `#E06A4F` | 危险操作 |
+| `onAccent` | `#FBF4E4` | `#1B0E0A` | 主色按钮上的文字 |
+| `sky` | `#C7D6CE` | `#25413C` | 铜绿冷色辅助底 |
 
 内置示例页（`aura://guide`、`aura://newtab` 等）展示了所有组件的组合用法，其源码位于 browser 仓库的 `crates/aura-browser/src/pages/*.aui`；umbrella 仓库中的 `site/*.aui` 是远程页面示例。
 
