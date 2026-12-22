@@ -268,23 +268,26 @@ pub fn paint_soft_shadow(
     strength: f32,
     dark: bool,
 ) {
-    // Layered rounded rectangles approximate a Gaussian drop shadow without
-    // needing a blur pass.
-    let base_alpha = if dark { 46.0 } else { 16.0 } * strength;
-    let layers = 7;
+    // Many thin rounded-rectangle layers approximate a smooth blur without
+    // needing a blur pass; enough layers avoid visible shadow rings on large
+    // glass cards.
+    let base_alpha = if dark { 42.0 } else { 15.0 } * strength;
+    let layers = 18u32;
     for i in (0..layers).rev() {
-        let grow = 1.2 + i as f32 * 1.25;
-        let alpha = (base_alpha * (1.0 - i as f32 / layers as f32).powf(1.6)).round() as u8;
+        let t = i as f32 / layers as f32;
+        let grow = 0.8 + i as f32 * 0.88;
+        let alpha = (base_alpha * (1.0 - t).powf(1.9) * 0.48).round() as u8;
         if alpha == 0 {
             continue;
         }
         let r = rect
-            .expand2(Vec2::new(grow, grow + 1.2))
-            .translate(Vec2::new(0.0, 1.6 + grow * 0.35));
+            .expand2(Vec2::new(grow, grow + 1.0))
+            .translate(Vec2::new(0.0, 1.4 + grow * 0.26));
+        let [cr, cg, cb, _] = Color32::from_rgb(8, 14, 11).to_srgba_unmultiplied();
         painter.rect_filled(
             r,
             CornerRadius::same(((radius + grow) as u8).min(255)),
-            Color32::from_rgba_unmultiplied(8, 14, 11, alpha),
+            Color32::from_rgba_unmultiplied(cr, cg, cb, alpha),
         );
     }
 }
