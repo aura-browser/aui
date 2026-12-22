@@ -4,8 +4,10 @@
 
 use crate::host::{AuiHost, HostImage};
 use crate::icons::paint_icon;
-use crate::layout::{font_family, LayoutNode, LayoutTree};
+use crate::layout::{font_family_for, LayoutNode, LayoutTree};
+use crate::motifs::{paint_glass_rim, paint_soft_glow, paint_watermark};
 use crate::theme::{mix, with_alpha, ChromeTheme};
+use aura_aui::theme::{RegionStyle, UiStyle};
 use aura_aui::widget::{CallbackArg, WidgetNode};
 use egui::{
     self, Color32, CornerRadius, CursorIcon, FontId, Id, Key, Margin, Pos2, Rect, Response,
@@ -18,6 +20,8 @@ pub struct PageCache {
     pub tab_id: u64,
     pub epoch: u64,
     pub dark: bool,
+    pub style: UiStyle,
+    pub region: RegionStyle,
     pub images_version: u64,
     pub viewport: Rect,
     pub tree: WidgetNode,
@@ -49,6 +53,8 @@ pub fn build_page_cache(
         tab_id,
         epoch,
         dark: theme.dark,
+        style: theme.style,
+        region: theme.region,
         images_version,
         viewport,
         tree,
@@ -555,15 +561,29 @@ impl<'a> DrawCtx<'a> {
             return;
         }
         let p = clip_painter(&self.painter, clip.intersect(rect));
-        let bar_w = 5.0;
-        let x = rect.right() - 9.0;
+        let (bar_w, x, alpha) = match self.theme.style {
+            UiStyle::Material => (
+                6.0,
+                rect.right() - 10.0,
+                if self.theme.dark { 96 } else { 66 },
+            ),
+            UiStyle::Glass => (
+                5.0,
+                rect.right() - 9.0,
+                if self.theme.dark { 78 } else { 54 },
+            ),
+        };
         let top = rect.top() + 8.0;
         let bot = rect.bottom() - 8.0;
         let track_h = (bot - top).max(10.0);
         let thumb_h = (view_h / content_h * track_h).clamp(26.0, track_h);
         let max_scroll = (content_h - view_h).max(1.0);
         let y = top + (off / max_scroll).clamp(0.0, 1.0) * (track_h - thumb_h);
-        let color = with_alpha(self.theme.text, if self.theme.dark { 70 } else { 46 });
+        let color = if self.theme.style == UiStyle::Glass {
+            with_alpha(mix(self.theme.text, self.theme.accent, 0.35), alpha)
+        } else {
+            with_alpha(self.theme.text, alpha)
+        };
         p.rect_filled(
             Rect::from_min_size(Pos2::new(x, y), Vec2::new(bar_w, thumb_h)),
             CornerRadius::same(3),
@@ -573,7 +593,7 @@ impl<'a> DrawCtx<'a> {
 
     fn paint_page_background(&self, widget: &WidgetNode, rect: Rect, clip: Rect) -> Color32 {
         let p = clip_painter(&self.painter, clip.intersect(rect));
-        if let Some(colors) = widget.colors_prop("gradient") {
+        let base = if let Some(colors) = widget.colors_prop("gradient") {
             let cols: Vec<Color32> = colors.iter().map(|c| crate::theme::c32(*c)).collect();
             paint_linear_gradient(&p, rect, &cols, false);
             let a = cols.first().copied().unwrap_or(self.theme.bg);
@@ -586,7 +606,61 @@ impl<'a> DrawCtx<'a> {
                 .unwrap_or(self.theme.bg);
             p.rect_filled(rect, 0.0, bg);
             bg
+        };
+        if rect.width() > 4.0 && rect.height() > 4.0 {
+            let dark = self.theme.dark;
+            match self.theme.style {
+                UiStyle::Glass => {
+                    // Luminous top wash and a warm counter-glow at the foot
+                    // of the page: the page itself feels like lit glass.
+                    let top_h = (rect.height() * 0.55).clamp(80.0, 520.0);
+                    let top = Rect::from_min_size(rect.min, Vec2::new(rect.width(), top_h));
+                    paint_linear_gradient(
+                        &p,
+                        top,
+                        &[
+                            with_alpha(self.theme.sky, if dark { 44 } else { 66 }),
+                            with_alpha(self.theme.sky, 0),
+                        ],
+                        true,
+                    );
+                    let bot_h = (rect.height() * 0.45).clamp(80.0, 380.0);
+                    let bot =
+                        Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - bot_h), rect.max);
+                    paint_linear_gradient(
+                        &p,
+                        bot,
+                        &[
+                            with_alpha(self.theme.warm, 0),
+                            with_alpha(self.theme.warm, if dark { 32 } else { 40 }),
+                        ],
+                        true,
+                    );
+                    paint_soft_glow(
+                        &p,
+                        Pos2::new(rect.right() - 30.0, rect.top() + 22.0),
+                        230.0,
+                        self.theme.glow_a,
+                        if dark { 52.0 } else { 34.0 },
+                    );
+                }
+                UiStyle::Material => {
+                    // Material You tonal shapes: flat, generous, calm.
+                    p.circle_filled(
+                        Pos2::new(rect.right() - 26.0, rect.top() + 8.0),
+                        176.0,
+                        with_alpha(self.theme.accent_soft, if dark { 130 } else { 150 }),
+                    );
+                    p.circle_filled(
+                        Pos2::new(rect.left() + 4.0, rect.bottom() + 26.0),
+                        140.0,
+                        with_alpha(self.theme.sky, if dark { 130 } else { 140 }),
+                    );
+                }
+            }
+            paint_watermark(&p, rect, self.theme, 1.0);
         }
+        base
     }
 
     fn card_bg(&self, widget: &WidgetNode) -> Color32 {
@@ -606,7 +680,12 @@ impl<'a> DrawCtx<'a> {
     }
 
     fn paint_card(&self, widget: &WidgetNode, rect: Rect, clip: Rect, behind: Color32) {
-        let radius = widget.num_prop("radius").unwrap_or(16.0) as f32;
+        let raw_radius = widget.num_prop("radius").unwrap_or(16.0) as f32;
+        let radius = if raw_radius >= 200.0 {
+            raw_radius
+        } else {
+            self.theme.card_radius(raw_radius)
+        };
         let radius = radius
             .clamp(0.0, 400.0)
             .min(rect.width().min(rect.height()) * 0.5 + 0.5);
@@ -616,14 +695,36 @@ impl<'a> DrawCtx<'a> {
             Some(aura_aui::PropValue::Bool(false)) => "none",
             _ => "soft",
         };
-        if shadow != "none" && rect.width() > 4.0 && rect.height() > 4.0 {
-            let strength = if shadow == "strong" { 1.9 } else { 1.0 };
+        let wants_shadow = shadow != "none" && rect.width() > 4.0 && rect.height() > 4.0;
+        if wants_shadow {
+            let strength = match (self.theme.style, shadow) {
+                (UiStyle::Material, "strong") => 0.55,
+                (UiStyle::Material, _) => 0.26,
+                (UiStyle::Glass, "strong") => 2.1,
+                (UiStyle::Glass, _) => 1.15,
+            };
             paint_soft_shadow(&self.painter, rect, radius, strength, self.theme.dark);
         }
         let p = clip_painter(&self.painter, clip.intersect(rect.expand(1.0)));
+        let cr = CornerRadius::same(radius.round().clamp(0.0, 255.0) as u8);
         if let Some(colors) = widget.colors_prop("gradient") {
             let cols: Vec<Color32> = colors.iter().map(|c| crate::theme::c32(*c)).collect();
             paint_linear_gradient(&p, rect, &cols, false);
+            if self.theme.style == UiStyle::Glass {
+                let sheen = Rect::from_min_size(
+                    rect.min,
+                    Vec2::new(rect.width(), (rect.height() * 0.55).max(8.0)),
+                );
+                paint_linear_gradient(
+                    &p,
+                    sheen,
+                    &[
+                        with_alpha(Color32::WHITE, if self.theme.dark { 26 } else { 78 }),
+                        with_alpha(Color32::WHITE, 0),
+                    ],
+                    true,
+                );
+            }
             if radius > 0.5 {
                 // A gradient can't be clipped to a rounded rect with a plain
                 // fill, so paint the gradient square and mask the four corner
@@ -631,20 +732,83 @@ impl<'a> DrawCtx<'a> {
                 mask_rounded_corners(&p, rect, radius, [behind; 4]);
             }
         } else {
-            let bg = widget
+            let mut bg = widget
                 .color_prop("background")
                 .map(crate::theme::c32)
                 .unwrap_or(self.theme.surface);
-            p.rect_filled(rect, CornerRadius::same(radius.round() as u8), bg);
+            if self.theme.style == UiStyle::Glass && bg.a() == 255 {
+                let tinted = if self.theme.dark {
+                    mix(bg, self.theme.accent_soft, 0.06)
+                } else {
+                    mix(bg, Color32::WHITE, 0.10)
+                };
+                bg = with_alpha(tinted, if self.theme.dark { 218 } else { 222 });
+            }
+            p.rect_filled(rect, cr, bg);
+            if self.theme.style == UiStyle::Glass && rect.height() > 18.0 {
+                // Glossy top wash over glass cards.
+                let sheen_h = (rect.height() * 0.42).clamp(6.0, 120.0);
+                let sheen = Rect::from_min_size(rect.min, Vec2::new(rect.width(), sheen_h));
+                let old = p.clip_rect();
+                // Keep the sheen inside the rounded silhouette.
+                let inset_clip = rect;
+                let q = p.with_clip_rect(old.intersect(inset_clip));
+                let cr2 = CornerRadius::same(radius.round().clamp(0.0, 255.0) as u8);
+                // Approximate the rounded clip by painting the sheen with a
+                // rounded mesh: easiest is a rounded translucent fill on top.
+                q.rect_filled(
+                    sheen,
+                    CornerRadius {
+                        nw: cr2.nw,
+                        ne: cr2.ne,
+                        sw: 0,
+                        se: 0,
+                    },
+                    with_alpha(Color32::WHITE, if self.theme.dark { 14 } else { 46 }),
+                );
+            }
         }
         if let Some(border) = widget.color_prop("border") {
             let bw = widget.num_prop("borderWidth").unwrap_or(1.0) as f32;
-            p.rect_stroke(
-                rect,
-                CornerRadius::same(radius.round() as u8),
-                Stroke::new(bw.max(0.5), crate::theme::c32(border)),
-                StrokeKind::Inside,
-            );
+            let bcol = crate::theme::c32(border);
+            let bcol = if self.theme.style == UiStyle::Glass {
+                mix(bcol, self.theme.highlight, 0.28)
+            } else {
+                bcol
+            };
+            p.rect_stroke(rect, cr, Stroke::new(bw.max(0.5), bcol), StrokeKind::Inside);
+            // Regional ruled borders on substantial cards.
+            if rect.height() >= 54.0 && rect.width() >= 180.0 && radius >= 8.0 {
+                let inner_radius = CornerRadius::same((radius - 3.5).max(1.0).round() as u8);
+                match self.theme.region {
+                    RegionStyle::Chinese => {
+                        p.rect_stroke(
+                            rect.shrink(3.2),
+                            inner_radius,
+                            Stroke::new(
+                                0.9_f32,
+                                with_alpha(self.theme.warm, if self.theme.dark { 86 } else { 98 }),
+                            ),
+                            StrokeKind::Inside,
+                        );
+                    }
+                    RegionStyle::British => {
+                        p.rect_stroke(
+                            rect.shrink(3.2),
+                            inner_radius,
+                            Stroke::new(
+                                1.0_f32,
+                                with_alpha(self.theme.warm, if self.theme.dark { 96 } else { 112 }),
+                            ),
+                            StrokeKind::Inside,
+                        );
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if self.theme.style == UiStyle::Glass && rect.width() > 16.0 && rect.height() > 16.0 {
+            paint_glass_rim(&p, rect, radius, self.theme, 0.85);
         }
     }
 
@@ -826,7 +990,16 @@ impl<'a> DrawCtx<'a> {
                 if !alt.is_empty() && rect.height() > 70.0 {
                     let galley = self.ui.painter().layout(
                         alt.to_string(),
-                        FontId::new(12.5, font_family("sans", 500.0, false)),
+                        FontId::new(
+                            12.5,
+                            font_family_for(
+                                self.theme.style,
+                                self.theme.region,
+                                "sans",
+                                500.0,
+                                false,
+                            ),
+                        ),
                         self.theme.muted,
                         (rect.width() - 20.0).max(20.0),
                     );
@@ -959,22 +1132,51 @@ impl<'a> DrawCtx<'a> {
         let (bg, fg, border) = self.hovered_variant_colors(variant, t, pressed, disabled, false);
         let p = clip_painter(&self.painter, clip.intersect(rect));
         let size = widget.str_prop("size").unwrap_or("md");
-        let radius = match size {
-            "sm" => 10.0,
-            "lg" => 14.0,
-            _ => 12.0,
-        };
-        if variant == "primary" || variant == "danger" {
-            if !disabled {
-                paint_soft_shadow(&p, rect, radius, 0.55, self.theme.dark);
-            }
-        }
+        // Both Material 3 and Liquid Glass use generous pill buttons; the
+        // material treatment (flat tonal vs glossy translucent) does the
+        // talking instead of the silhouette.
+        let radius = (rect.height() * 0.5).clamp(10.0, 28.0);
         let cr = CornerRadius::same(radius.round() as u8);
+        let filled = variant == "primary" || variant == "danger";
+        if !disabled && self.theme.style == UiStyle::Glass && filled {
+            paint_soft_shadow(
+                &p,
+                rect,
+                radius,
+                if self.theme.dark { 1.2 } else { 0.75 },
+                self.theme.dark,
+            );
+        }
         if bg.a() > 0 {
-            p.rect_filled(rect, cr, bg);
+            let fill = if self.theme.style == UiStyle::Glass && bg.a() == 255 {
+                with_alpha(bg, if self.theme.dark { 230 } else { 238 })
+            } else {
+                bg
+            };
+            p.rect_filled(rect, cr, fill);
+            if self.theme.style == UiStyle::Glass {
+                // Glossy upper half like light catching a glass bead.
+                let sheen = Rect::from_min_size(
+                    rect.min,
+                    Vec2::new(rect.width(), (rect.height() * 0.5).max(2.0)),
+                );
+                p.rect_filled(
+                    sheen,
+                    CornerRadius {
+                        nw: cr.nw,
+                        ne: cr.ne,
+                        sw: 0,
+                        se: 0,
+                    },
+                    with_alpha(Color32::WHITE, if self.theme.dark { 18 } else { 52 }),
+                );
+            }
         }
         if let Some(b) = border {
             p.rect_stroke(rect, cr, Stroke::new(1.0_f32, b), StrokeKind::Inside);
+        }
+        if !disabled && self.theme.style == UiStyle::Glass && (bg.a() > 0 || border.is_some()) {
+            paint_glass_rim(&p, rect, radius, self.theme, 0.9);
         }
         let (icon_size, font_size, gap) = match size {
             "sm" => (16.0, 13.0, 6.0),
@@ -1038,13 +1240,25 @@ impl<'a> DrawCtx<'a> {
         };
         let (bg, fg, border) = self.hovered_variant_colors(variant, t, pressed, disabled, selected);
         let p = clip_painter(&self.painter, clip.intersect(rect));
-        let radius = (rect.width().min(rect.height()) * 0.32).clamp(8.0, 14.0);
+        let radius = match self.theme.style {
+            UiStyle::Material | UiStyle::Glass => {
+                (rect.width().min(rect.height()) * 0.5).clamp(8.0, 28.0)
+            }
+        };
         let cr = CornerRadius::same(radius.round() as u8);
         if bg.a() > 0 {
-            p.rect_filled(rect, cr, bg);
+            let fill = if self.theme.style == UiStyle::Glass && bg.a() == 255 {
+                with_alpha(bg, 225)
+            } else {
+                bg
+            };
+            p.rect_filled(rect, cr, fill);
         }
         if let Some(b) = border {
             p.rect_stroke(rect, cr, Stroke::new(1.0_f32, b), StrokeKind::Inside);
+        }
+        if self.theme.style == UiStyle::Glass && (bg.a() > 0 || selected) {
+            paint_glass_rim(&p, rect, radius, self.theme, 0.85);
         }
         let s = (rect.width().min(rect.height()) * 0.48).clamp(14.0, 22.0);
         let sq = Rect::from_center_size(rect.center(), Vec2::splat(s));
@@ -1071,12 +1285,27 @@ impl<'a> DrawCtx<'a> {
         let focused = self.ui.memory(|m| m.has_focus(id));
         let pointer_in = self.pointer.map(|p| rect.contains(p)).unwrap_or(false);
         let size = widget.num_prop("size").unwrap_or(15.0).clamp(11.0, 36.0) as f32;
-        let radius = 12.0_f32.min(rect.height() * 0.35);
+        let glass = self.theme.style == UiStyle::Glass;
+        let radius = if glass {
+            (rect.height() * 0.5).clamp(10.0, 20.0)
+        } else {
+            12.0_f32.min(rect.height() * 0.35)
+        };
         let cr = CornerRadius::same(radius.round() as u8);
         let bg = if disabled {
             with_alpha(self.theme.surface2, 190)
+        } else if glass {
+            with_alpha(
+                if self.theme.dark {
+                    mix(self.theme.surface, self.theme.accent_soft, 0.12)
+                } else {
+                    mix(self.theme.surface, Color32::WHITE, 0.28)
+                },
+                if self.theme.dark { 190 } else { 196 },
+            )
         } else {
-            self.theme.surface
+            // Material 3 filled text field: tonal surface, quiet outline.
+            self.theme.surface2
         };
         let border_col = if disabled {
             with_alpha(self.theme.border, 150)
@@ -1084,17 +1313,39 @@ impl<'a> DrawCtx<'a> {
             self.theme.accent
         } else if pointer_in {
             mix(self.theme.border, self.theme.accent, 0.45)
+        } else if glass {
+            with_alpha(self.theme.highlight, 150)
         } else {
-            self.theme.border
+            with_alpha(self.theme.border, 190)
         };
         let p = clip_painter(&self.painter, clip.intersect(rect));
+        if glass && focused && !disabled {
+            // Soft focus halo rather than a hard outline.
+            for (grow, alpha) in [(5.0_f32, 26.0_f32), (2.5, 46.0)] {
+                p.rect_stroke(
+                    rect.expand(grow),
+                    CornerRadius::same((radius + grow).round().clamp(0.0, 255.0) as u8),
+                    Stroke::new(2.0_f32, with_alpha(self.theme.accent, alpha as u8)),
+                    StrokeKind::Inside,
+                );
+            }
+        }
         p.rect_filled(rect, cr, bg);
         p.rect_stroke(
             rect,
             cr,
-            Stroke::new(if focused { 1.6_f32 } else { 1.0_f32 }, border_col),
+            Stroke::new(if focused { 1.8_f32 } else { 1.0_f32 }, border_col),
             StrokeKind::Inside,
         );
+        if glass && rect.height() > 16.0 {
+            paint_glass_rim(
+                &p,
+                rect,
+                radius,
+                self.theme,
+                if focused { 1.0 } else { 0.7 },
+            );
+        }
         let icon = widget.str_prop("icon");
         let left = rect.left() + if icon.is_some() { 38.0 } else { 14.0 };
         if let Some(name) = icon {
@@ -1134,7 +1385,10 @@ impl<'a> DrawCtx<'a> {
         self.ui
             .set_clip_rect(old_clip.intersect(clip).intersect(rect.shrink(1.0)));
         let vpad = (((inner.height() - size * 1.45) * 0.5).clamp(0.0, 24.0)).round() as i8;
-        let font = FontId::new(size, font_family("sans", 500.0, false));
+        let font = FontId::new(
+            size,
+            font_family_for(self.theme.style, self.theme.region, "sans", 500.0, false),
+        );
         let hint_font = font.clone();
         let text_color = if disabled {
             with_alpha(self.theme.text, 140)
@@ -1200,46 +1454,104 @@ impl<'a> DrawCtx<'a> {
         let has_label = ln.galley.is_some() && !label.is_empty();
         let control_h = if is_switch { 24.0 } else { 20.0 };
         let cy = rect.center().y;
+        let glass = self.theme.style == UiStyle::Glass;
         if is_switch {
             let track =
                 Rect::from_min_size(Pos2::new(rect.left(), cy - 12.0), Vec2::new(42.0, 24.0));
-            let off_col = mix(self.theme.surface2, self.theme.border, 0.5);
+            let track_cr = CornerRadius::same(12);
+            let off_col = mix(self.theme.surface2, self.theme.border, 0.45);
             let on_col = self.theme.accent;
-            let track_col = if checked {
-                mix(on_col, Color32::WHITE, 0.08 * t)
+            let (track_col, track_border) = if checked {
+                (
+                    if glass {
+                        with_alpha(mix(on_col, Color32::WHITE, 0.08 * t), 232)
+                    } else {
+                        mix(on_col, Color32::WHITE, 0.10 * t)
+                    },
+                    if glass {
+                        Some(with_alpha(self.theme.highlight, 190))
+                    } else {
+                        None
+                    },
+                )
             } else {
-                mix(off_col, self.theme.muted, 0.20 * t)
+                (
+                    if glass {
+                        with_alpha(self.theme.surface2, if self.theme.dark { 195 } else { 185 })
+                    } else {
+                        mix(off_col, self.theme.muted, 0.15 * t)
+                    },
+                    Some(if glass {
+                        with_alpha(self.theme.highlight, 170)
+                    } else {
+                        with_alpha(self.theme.muted, 150)
+                    }),
+                )
             };
             let track_col = if disabled {
                 with_alpha(track_col, 110)
             } else {
                 track_col
             };
-            p.rect_filled(track, CornerRadius::same(12), track_col);
-            let knob_x = track.left() + if checked { 30.0 } else { 12.0 };
+            p.rect_filled(track, track_cr, track_col);
+            if let Some(tc) = track_border {
+                p.rect_stroke(
+                    track,
+                    track_cr,
+                    Stroke::new(1.0_f32, tc),
+                    StrokeKind::Inside,
+                );
+            }
+            if glass && checked && !disabled {
+                paint_glass_rim(&p, track, 12.0, self.theme, 0.9);
+            }
+            let knob_x = track.left() + if checked { 30.5 } else { 11.5 };
+            let knob_r = if glass {
+                9.0
+            } else if checked {
+                9.5
+            } else {
+                8.0
+            };
             let knob_fill = if disabled {
                 with_alpha(Color32::WHITE, 190)
+            } else if glass {
+                Color32::from_rgb(0xFF, 0xFF, 0xFF)
+            } else if checked {
+                self.theme.on_accent
             } else {
-                Color32::from_rgb(0xFB, 0xFC, 0xFA)
+                self.theme.muted
             };
             p.circle_filled(
-                Pos2::new(knob_x, cy + 1.0),
-                9.0,
-                Color32::from_rgba_unmultiplied(0, 0, 0, 22),
+                Pos2::new(knob_x, cy + 1.2),
+                knob_r,
+                Color32::from_rgba_unmultiplied(0, 0, 0, if glass { 30 } else { 24 }),
             );
-            p.circle_filled(Pos2::new(knob_x, cy), 9.0, knob_fill);
+            p.circle_filled(Pos2::new(knob_x, cy), knob_r, knob_fill);
+            if glass && !disabled {
+                p.circle_filled(
+                    Pos2::new(knob_x - knob_r * 0.28, cy - knob_r * 0.32),
+                    knob_r * 0.32,
+                    with_alpha(Color32::WHITE, 200),
+                );
+            }
         } else {
             let b = Rect::from_min_size(Pos2::new(rect.left(), cy - 10.0), Vec2::splat(20.0));
-            let cr = CornerRadius::same(6);
+            let cr = CornerRadius::same(if glass { 7 } else { 3 });
             if checked {
                 let fill = if disabled {
                     with_alpha(self.theme.accent, 120)
+                } else if glass {
+                    with_alpha(mix(self.theme.accent, Color32::WHITE, 0.10 * t), 235)
                 } else {
                     mix(self.theme.accent, Color32::WHITE, 0.10 * t)
                 };
                 p.rect_filled(b, cr, fill);
+                if glass && !disabled {
+                    paint_glass_rim(&p, b, 7.0, self.theme, 0.8);
+                }
                 // check mark
-                let c = Color32::from_rgb(0xFF, 0xFF, 0xFF);
+                let c = self.theme.on_accent;
                 let stroke = Stroke::new(2.2_f32, if disabled { with_alpha(c, 180) } else { c });
                 let pts = vec![
                     Pos2::new(b.left() + 5.0, b.top() + 10.6),
@@ -1250,8 +1562,10 @@ impl<'a> DrawCtx<'a> {
             } else {
                 let fill = if disabled {
                     with_alpha(self.theme.surface2, 150)
+                } else if glass {
+                    with_alpha(self.theme.surface2, 180)
                 } else {
-                    self.theme.surface
+                    self.theme.surface2
                 };
                 let border = mix(self.theme.border, self.theme.accent, 0.55 * t);
                 p.rect_filled(b, cr, fill);
@@ -1259,7 +1573,7 @@ impl<'a> DrawCtx<'a> {
                     b,
                     cr,
                     Stroke::new(
-                        1.5_f32,
+                        if glass { 1.2_f32 } else { 2.0_f32 },
                         if disabled {
                             with_alpha(border, 120)
                         } else {
@@ -1350,11 +1664,27 @@ impl<'a> DrawCtx<'a> {
             .color_prop("color")
             .map(crate::theme::c32)
             .unwrap_or(self.theme.accent_ink);
-        p.rect_filled(
-            rect,
-            CornerRadius::same(rect.height().round().clamp(0.0, 255.0) as u8),
-            bg,
-        );
+        let radius = (rect.height() * 0.5).min(if self.theme.is_material() { 9.0 } else { 20.0 });
+        let cr = CornerRadius::same(radius.round().clamp(0.0, 255.0) as u8);
+        if self.theme.is_glass() && bg.a() == 255 {
+            let tint = if self.theme.dark {
+                mix(bg, self.theme.accent_soft, 0.20)
+            } else {
+                mix(bg, Color32::WHITE, 0.18)
+            };
+            p.rect_filled(rect, cr, with_alpha(tint, 222));
+            paint_glass_rim(&p, rect, radius, self.theme, 0.9);
+        } else {
+            p.rect_filled(rect, cr, bg);
+            if self.theme.is_material() {
+                p.rect_stroke(
+                    rect,
+                    cr,
+                    Stroke::new(1.0_f32, with_alpha(self.theme.border, 90)),
+                    StrokeKind::Inside,
+                );
+            }
+        }
         if let Some(g) = &ln.galley {
             let gs = g.size();
             let y = rect.center().y - gs.y * 0.5;
@@ -1385,28 +1715,68 @@ impl<'a> DrawCtx<'a> {
             Some(r) => self.hover(r, id),
             None => 0.0,
         };
-        let (bg, fg, border) = if active {
+        let glass = self.theme.is_glass();
+        let (bg, fg, border) = if glass {
+            if active {
+                (
+                    with_alpha(mix(self.theme.accent, Color32::WHITE, 0.10 * t), 232),
+                    self.theme.on_accent,
+                    None,
+                )
+            } else {
+                (
+                    with_alpha(
+                        mix(self.theme.surface, self.theme.accent_soft, 0.35 * t),
+                        if self.theme.dark { 188 } else { 178 },
+                    ),
+                    mix(self.theme.text, self.theme.accent_ink, 0.55 * t),
+                    None,
+                )
+            }
+        } else if active {
+            // Material filter chip: secondary container, tonal, calm.
             (
-                mix(self.theme.accent, Color32::WHITE, 0.08 * t),
-                self.theme.on_accent,
-                None,
+                mix(self.theme.accent_soft, self.theme.accent, 0.10 * t),
+                self.theme.accent_ink,
+                Some(with_alpha(self.theme.accent, 90)),
             )
         } else {
-            let base_bg = if self.theme.dark {
-                mix(self.theme.surface, self.theme.surface2, 0.6)
-            } else {
-                self.theme.surface
-            };
             (
-                mix(base_bg, self.theme.accent_soft, 0.55 * t),
-                mix(self.theme.text, self.theme.accent_ink, 0.6 * t),
-                Some(mix(self.theme.border, self.theme.accent, 0.5 * t)),
+                mix(self.theme.surface, self.theme.accent_soft, 0.38 * t),
+                mix(self.theme.text, self.theme.accent_ink, 0.65 * t),
+                Some(mix(self.theme.border, self.theme.accent, 0.45 * t)),
             )
         };
         let p = clip_painter(&self.painter, clip.intersect(rect));
-        let cr = CornerRadius::same(rect.height().round().clamp(0.0, 255.0) as u8);
+        let radius = rect.height() * 0.5;
+        let cr = CornerRadius::same(radius.round().clamp(0.0, 255.0) as u8);
         p.rect_filled(rect, cr, bg);
-        if let Some(b) = border {
+        if glass {
+            if active {
+                // Top gloss on the active glass chip.
+                let sheen = Rect::from_min_size(
+                    rect.min,
+                    Vec2::new(rect.width(), (rect.height() * 0.5).max(2.0)),
+                );
+                p.rect_filled(
+                    sheen,
+                    CornerRadius {
+                        nw: cr.nw,
+                        ne: cr.ne,
+                        sw: 0,
+                        se: 0,
+                    },
+                    with_alpha(Color32::WHITE, if self.theme.dark { 18 } else { 50 }),
+                );
+            }
+            paint_glass_rim(
+                &p,
+                rect,
+                radius,
+                self.theme,
+                if active { 0.95 } else { 0.75 },
+            );
+        } else if let Some(b) = border {
             p.rect_stroke(rect, cr, Stroke::new(1.0_f32, b), StrokeKind::Inside);
         }
         let icon = widget.str_prop("icon");

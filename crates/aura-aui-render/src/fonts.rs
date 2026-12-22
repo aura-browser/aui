@@ -1,7 +1,8 @@
 //! Bundled typography: Plus Jakarta Sans (five static weights) for UI and
-//! body text, Instrument Serif for editorial display headings, and the
-//! default Hack monospace for code. A system CJK font is added as a fallback
-//! when available so Chinese/Japanese/Korean text renders out of the box.
+//! body text, Instrument Serif for editorial display headings, Liberation
+//! Serif for the British regional aesthetic, and the default Hack monospace
+//! for code. A system CJK font is added as a fallback when available so
+//! Chinese/Japanese/Korean text renders out of the box.
 
 use egui::{self, FontData, FontDefinitions, FontFamily};
 use std::sync::Arc;
@@ -13,6 +14,10 @@ pub const SANS_700: &str = "aui-700";
 pub const SANS_800: &str = "aui-800";
 pub const SERIF: &str = "aui-serif";
 pub const SERIF_ITALIC: &str = "aui-serif-italic";
+/// Liberation Serif — classical, academic serif used by the British region.
+pub const SERIF_BRITISH: &str = "aui-serif-british";
+pub const SERIF_BRITISH_BOLD: &str = "aui-serif-british-bold";
+pub const SERIF_BRITISH_ITALIC: &str = "aui-serif-british-italic";
 pub const MONO: &str = "aui-mono";
 
 const FALLBACK_PATHS: &[&str] = &[
@@ -71,6 +76,24 @@ pub fn install(ctx: &egui::Context) {
             "../../../assets/fonts/InstrumentSerif-Italic.ttf"
         ))),
     );
+    fonts.font_data.insert(
+        SERIF_BRITISH.to_string(),
+        Arc::new(FontData::from_static(include_bytes!(
+            "../../../assets/fonts/LiberationSerif-Regular.ttf"
+        ))),
+    );
+    fonts.font_data.insert(
+        SERIF_BRITISH_BOLD.to_string(),
+        Arc::new(FontData::from_static(include_bytes!(
+            "../../../assets/fonts/LiberationSerif-Bold.ttf"
+        ))),
+    );
+    fonts.font_data.insert(
+        SERIF_BRITISH_ITALIC.to_string(),
+        Arc::new(FontData::from_static(include_bytes!(
+            "../../../assets/fonts/LiberationSerif-Italic.ttf"
+        ))),
+    );
 
     // Optional system CJK fallback.
     let mut cjk: Vec<String> = Vec::new();
@@ -117,6 +140,11 @@ pub fn install(ctx: &egui::Context) {
         FontFamily::Name(SERIF_ITALIC.into()),
         chain(&[SERIF_ITALIC]),
     );
+    for name in [SERIF_BRITISH, SERIF_BRITISH_BOLD, SERIF_BRITISH_ITALIC] {
+        fonts
+            .families
+            .insert(FontFamily::Name(name.into()), chain(&[name]));
+    }
     // Monospace: Hack is shipped with egui's default fonts.
     let mut mono = chain(&["Hack"]);
     // Ensure the default monospace stack's other members stay reachable.

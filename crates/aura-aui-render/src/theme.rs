@@ -1,7 +1,10 @@
 //! Color themes for the native shell and for AuraUI pages. Both are derived
 //! from the same `ThemeTokens` so built-in pages, websites and chrome share
-//! a palette in light and dark mode.
+//! a palette in light and dark mode, while [`UiStyle`] (Material / Glass) and
+//! [`RegionStyle`] (Classic / Chinese / Japanese / British) drive the shape,
+//! depth, materials and ornament system.
 
+use aura_aui::theme::{RegionStyle, UiStyle};
 use aura_aui::widget::Color as AuiColor;
 use aura_aui::ThemeTokens;
 use egui::Color32;
@@ -49,11 +52,23 @@ pub struct LayoutTheme {
     pub sky: Color32,
     pub code_bg: Color32,
     pub code_fg: Color32,
+    pub style: UiStyle,
+    pub region: RegionStyle,
+    pub dark: bool,
 }
 
 impl LayoutTheme {
     pub fn new(t: &ThemeTokens, dark: bool) -> Self {
-        let _ = dark;
+        Self::new_styled(t, dark, UiStyle::Material, RegionStyle::Classic)
+    }
+
+    pub fn new_styled(t: &ThemeTokens, dark: bool, style: UiStyle, region: RegionStyle) -> Self {
+        let code_bg = match (dark, style) {
+            (true, UiStyle::Material) => Color32::from_rgb(11, 17, 15),
+            (true, UiStyle::Glass) => Color32::from_rgb(8, 12, 18),
+            (false, UiStyle::Material) => Color32::from_rgb(27, 33, 31),
+            (false, UiStyle::Glass) => Color32::from_rgb(25, 30, 42),
+        };
         LayoutTheme {
             bg: hex(&t.bg),
             surface: hex(&t.surface),
@@ -68,28 +83,39 @@ impl LayoutTheme {
             danger: hex(&t.danger),
             on_accent: hex(&t.on_accent),
             sky: hex(&t.sky),
-            code_bg: if dark {
-                Color32::from_rgb(8, 13, 11)
-            } else {
-                Color32::from_rgb(21, 35, 29)
-            },
+            code_bg,
             code_fg: Color32::from_rgb(0xDC, 0xEF, 0xE4),
+            style,
+            region,
+            dark,
         }
     }
 }
 
-/// Full shell palette (canvas, sidebar, cards, overlays).
+/// Full shell palette (canvas, sidebar, cards, overlays) plus the style and
+/// region selectors and derived material colors.
 #[derive(Clone, Debug)]
 pub struct ChromeTheme {
     pub dark: bool,
+    pub style: UiStyle,
+    pub region: RegionStyle,
     pub layout: LayoutTheme,
     pub canvas: Color32,
+    pub canvas_top: Color32,
+    pub canvas_bottom: Color32,
     pub sidebar_top: Color32,
     pub sidebar_bottom: Color32,
     pub tab_active: Color32,
     pub tab_hover: Color32,
+    /// Translucent (Glass) or tonal (Material) fill for floating chrome.
     pub glass: Color32,
     pub shadow: Color32,
+    /// Specular rim color for glass edges and Material tonal outlines.
+    pub highlight: Color32,
+    /// Ambient colour fields used by the canvas painter and ornaments.
+    pub glow_a: Color32,
+    pub glow_b: Color32,
+    pub glow_c: Color32,
     pub bg: Color32,
     pub surface: Color32,
     pub surface2: Color32,
@@ -107,39 +133,136 @@ pub struct ChromeTheme {
 
 impl ChromeTheme {
     pub fn new(tokens: &ThemeTokens, dark: bool) -> Self {
-        let layout = LayoutTheme::new(tokens, dark);
-        let (canvas, sidebar_top, sidebar_bottom, tab_active, tab_hover, glass) = if dark {
-            (
-                Color32::from_rgb(0x0B, 0x11, 0x0E),
-                Color32::from_rgb(0x17, 0x21, 0x1B),
-                Color32::from_rgb(0x10, 0x18, 0x13),
-                Color32::from_rgb(0x23, 0x32, 0x2A),
-                Color32::from_rgba_unmultiplied(255, 255, 255, 12),
-                Color32::from_rgba_unmultiplied(0x17, 0x21, 0x1C, 235),
-            )
-        } else {
-            (
-                Color32::from_rgb(0xE9, 0xE6, 0xDD),
-                Color32::from_rgb(0xF2, 0xF0, 0xE8),
-                Color32::from_rgb(0xE7, 0xEB, 0xE2),
-                Color32::from_rgb(0xFB, 0xFA, 0xF6),
-                Color32::from_rgba_unmultiplied(255, 255, 255, 120),
-                Color32::from_rgba_unmultiplied(0xFC, 0xFB, 0xF7, 240),
-            )
-        };
-        ChromeTheme {
-            dark,
+        Self::new_styled(tokens, dark, UiStyle::Material, RegionStyle::Classic)
+    }
+
+    pub fn new_styled(
+        tokens: &ThemeTokens,
+        dark: bool,
+        style: UiStyle,
+        region: RegionStyle,
+    ) -> Self {
+        let layout = LayoutTheme::new_styled(tokens, dark, style, region);
+        let white = Color32::from_rgb(255, 255, 255);
+        let (
             canvas,
+            canvas_top,
+            canvas_bottom,
             sidebar_top,
             sidebar_bottom,
             tab_active,
             tab_hover,
             glass,
-            shadow: if dark {
-                Color32::from_rgba_unmultiplied(0, 0, 0, 90)
-            } else {
-                Color32::from_rgba_unmultiplied(40, 52, 44, 38)
-            },
+            shadow,
+            highlight,
+        ) = match style {
+            UiStyle::Material => {
+                let canvas = layout.bg;
+                let canvas_top = mix(layout.bg, layout.surface, if dark { 0.12 } else { 0.35 });
+                let canvas_bottom = mix(layout.bg, layout.surface2, if dark { 0.18 } else { 0.25 });
+                let sb_top = if dark {
+                    mix(layout.surface, layout.accent, 0.045)
+                } else {
+                    mix(layout.surface, layout.accent, 0.035)
+                };
+                let sb_bottom = if dark {
+                    mix(layout.surface2, layout.accent, 0.04)
+                } else {
+                    mix(layout.surface2, layout.accent, 0.03)
+                };
+                let tab_active = layout.accent_soft;
+                let tab_hover = if dark {
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 22)
+                } else {
+                    Color32::from_rgba_unmultiplied(
+                        layout.accent.r(),
+                        layout.accent.g(),
+                        layout.accent.b(),
+                        18,
+                    )
+                };
+                (
+                    canvas,
+                    canvas_top,
+                    canvas_bottom,
+                    sb_top,
+                    sb_bottom,
+                    tab_active,
+                    tab_hover,
+                    layout.surface,
+                    Color32::from_rgba_unmultiplied(0, 0, 0, if dark { 72 } else { 18 }),
+                    mix(layout.border, white, if dark { 0.10 } else { 0.25 }),
+                )
+            }
+            UiStyle::Glass => {
+                let canvas = layout.bg;
+                let canvas_top = mix(layout.bg, layout.sky, if dark { 0.24 } else { 0.34 });
+                let canvas_bottom = mix(
+                    layout.bg,
+                    layout.accent_soft,
+                    if dark { 0.30 } else { 0.26 },
+                );
+                let sb_top = with_alpha(
+                    mix(
+                        layout.surface,
+                        layout.accent_soft,
+                        if dark { 0.35 } else { 0.42 },
+                    ),
+                    if dark { 208 } else { 202 },
+                );
+                let sb_bottom = with_alpha(
+                    mix(layout.surface, layout.sky, if dark { 0.35 } else { 0.38 }),
+                    if dark { 194 } else { 184 },
+                );
+                let tab_active = with_alpha(
+                    mix(
+                        layout.surface,
+                        layout.accent_soft,
+                        if dark { 0.52 } else { 0.55 },
+                    ),
+                    if dark { 232 } else { 234 },
+                );
+                let tab_hover =
+                    Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 28 } else { 84 });
+                let glass = with_alpha(
+                    mix(
+                        layout.surface,
+                        layout.accent_soft,
+                        if dark { 0.22 } else { 0.24 },
+                    ),
+                    if dark { 196 } else { 210 },
+                );
+                (
+                    canvas,
+                    canvas_top,
+                    canvas_bottom,
+                    sb_top,
+                    sb_bottom,
+                    tab_active,
+                    tab_hover,
+                    glass,
+                    Color32::from_rgba_unmultiplied(0, 0, 0, if dark { 120 } else { 44 }),
+                    Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 70 } else { 150 }),
+                )
+            }
+        };
+        ChromeTheme {
+            dark,
+            style,
+            region,
+            canvas,
+            canvas_top,
+            canvas_bottom,
+            sidebar_top,
+            sidebar_bottom,
+            tab_active,
+            tab_hover,
+            glass,
+            shadow,
+            highlight,
+            glow_a: layout.accent,
+            glow_b: layout.warm,
+            glow_c: layout.sky,
             bg: layout.bg,
             surface: layout.surface,
             surface2: layout.surface2,
@@ -155,5 +278,34 @@ impl ChromeTheme {
             sky: layout.sky,
             layout,
         }
+    }
+
+    pub fn is_glass(&self) -> bool {
+        self.style == UiStyle::Glass
+    }
+
+    pub fn is_material(&self) -> bool {
+        self.style == UiStyle::Material
+    }
+
+    /// Rounded-corner radius for cards and large panels, combining the
+    /// widget's base radius with the design language and regional cut.
+    pub fn card_radius(&self, base: f32) -> f32 {
+        let style_delta = match self.style {
+            UiStyle::Material => 3.0,
+            UiStyle::Glass => 8.0,
+        };
+        let region_delta = match self.region {
+            RegionStyle::Classic => 0.0,
+            RegionStyle::Chinese => -2.0,
+            RegionStyle::Japanese => 1.0,
+            RegionStyle::British => -3.0,
+        };
+        (base + style_delta + region_delta).clamp(4.0, 34.0)
+    }
+
+    /// Arbitrary alpha applied to an already translucent chrome fill.
+    pub fn tint(&self, color: Color32, alpha: u8) -> Color32 {
+        with_alpha(color, alpha)
     }
 }

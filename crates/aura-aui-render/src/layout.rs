@@ -201,10 +201,50 @@ struct LayoutEnv<'a> {
     animated: bool,
 }
 
-/// Font family for an AuraUI `family` + numeric weight.
+/// Font family for an AuraUI `family` + numeric weight (default style).
 pub fn font_family(family: &str, weight: f32, italic: bool) -> FontFamily {
+    font_family_for(
+        aura_aui::theme::UiStyle::Material,
+        aura_aui::theme::RegionStyle::Classic,
+        family,
+        weight,
+        italic,
+    )
+}
+
+/// Font family for an AuraUI `family` + weight under a regional aesthetic.
+/// The British region uses classical Liberation Serif for display/serif text;
+/// other regions use Instrument Serif for `serif` and Plus Jakarta Sans for
+/// sans text.
+pub fn font_family_for(
+    _style: aura_aui::theme::UiStyle,
+    region: aura_aui::theme::RegionStyle,
+    family: &str,
+    weight: f32,
+    italic: bool,
+) -> FontFamily {
     match family {
-        "serif" => FontFamily::Name(if italic { SERIF_ITALIC } else { SERIF }.into()),
+        "serif" => {
+            let name = match region {
+                aura_aui::theme::RegionStyle::British => {
+                    if italic {
+                        SERIF_BRITISH_ITALIC
+                    } else if weight >= 600.0 {
+                        SERIF_BRITISH_BOLD
+                    } else {
+                        SERIF_BRITISH
+                    }
+                }
+                _ => {
+                    if italic {
+                        SERIF_ITALIC
+                    } else {
+                        SERIF
+                    }
+                }
+            };
+            FontFamily::Name(name.into())
+        }
         "mono" => FontFamily::Name(MONO.into()),
         _ => {
             let name = if weight >= 750.0 {
@@ -1056,7 +1096,10 @@ fn layout_text(env: &mut LayoutEnv, node: &WidgetNode, c: Constraints) -> Layout
     let galley = make_galley(
         env,
         text,
-        FontId::new(size, font_family(family, weight, italic)),
+        FontId::new(
+            size,
+            font_family_for(env.theme.style, env.theme.region, family, weight, italic),
+        ),
         color,
         wrap_w,
         max_rows,
@@ -1084,7 +1127,10 @@ fn layout_link(env: &mut LayoutEnv, node: &WidgetNode, c: Constraints) -> Layout
     let galley = make_galley(
         env,
         text,
-        FontId::new(size, font_family("sans", weight, false)),
+        FontId::new(
+            size,
+            font_family_for(env.theme.style, env.theme.region, "sans", weight, false),
+        ),
         color,
         wrap_w,
         usize::MAX,
@@ -1112,7 +1158,10 @@ fn layout_code(env: &mut LayoutEnv, node: &WidgetNode, c: Constraints) -> Layout
     let galley = make_galley(
         env,
         text,
-        FontId::new(size, font_family("mono", 500.0, false)),
+        FontId::new(
+            size,
+            font_family_for(env.theme.style, env.theme.region, "mono", 500.0, false),
+        ),
         fg,
         wrap_w,
         usize::MAX,
@@ -1217,7 +1266,10 @@ fn layout_button(env: &mut LayoutEnv, node: &WidgetNode, c: Constraints) -> Layo
         Some(make_galley(
             env,
             label,
-            FontId::new(font_size, font_family("sans", 600.0, false)),
+            FontId::new(
+                font_size,
+                font_family_for(env.theme.style, env.theme.region, "sans", 600.0, false),
+            ),
             env.theme.on_accent,
             f32::INFINITY,
             1,
@@ -1307,7 +1359,10 @@ fn layout_toggle(
         Some(make_galley(
             env,
             label,
-            FontId::new(15.0, font_family("sans", 500.0, false)),
+            FontId::new(
+                15.0,
+                font_family_for(env.theme.style, env.theme.region, "sans", 500.0, false),
+            ),
             env.theme.text,
             label_wrap,
             2,
@@ -1369,7 +1424,10 @@ fn layout_pill(
     let galley = make_galley(
         env,
         text,
-        FontId::new(font_size, font_family("sans", 600.0, false)),
+        FontId::new(
+            font_size,
+            font_family_for(env.theme.style, env.theme.region, "sans", 600.0, false),
+        ),
         env.theme.accent_ink,
         f32::INFINITY,
         1,

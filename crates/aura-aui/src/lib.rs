@@ -31,7 +31,7 @@ pub mod widget;
 
 pub use ast::{Document, Element, Script, StrPart, Value, Widget};
 pub use schema::{is_known_widget, is_leaf, primary_prop, WIDGETS};
-pub use theme::ThemeTokens;
+pub use theme::{RegionStyle, ThemeTokens, UiStyle};
 pub use widget::{
     CallbackArg, CallbackRef, Color, Length, PropValue, WidgetNode, MAX_CHILDREN_PER_NODE,
     MAX_DEPTH, MAX_NODES, MAX_TEXT_BYTES,
