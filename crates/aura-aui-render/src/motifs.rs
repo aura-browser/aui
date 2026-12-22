@@ -4,10 +4,10 @@
 //! rules). Everything is drawn with egui shapes and low-alpha palette colors
 //! so it stays behind content and never competes with readability.
 
-use crate::theme::{with_alpha, ChromeTheme};
+use crate::theme::{mix, with_alpha, ChromeTheme};
 use aura_aui::theme::RegionStyle;
 use egui::epaint::{Mesh, Vertex, WHITE_UV};
-use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Shape, Stroke, StrokeKind};
+use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2};
 
 /// A thin specular rim plus a top highlight — the signature of a glass panel.
 pub fn paint_glass_rim(
@@ -44,6 +44,32 @@ pub fn paint_glass_rim(
             Stroke::new(1.1_f32, col),
         );
     }
+}
+
+/// A small five-petal blossom (used by the Japanese sakura aesthetic).
+fn paint_blossom(
+    p: &Painter,
+    center: Pos2,
+    r: f32,
+    rot: f32,
+    petal_col: Color32,
+    heart_col: Color32,
+) {
+    for i in 0..5 {
+        let ang = rot + i as f32 * std::f32::consts::TAU / 5.0;
+        let dir = Vec2::new(ang.cos(), ang.sin());
+        let perp = Vec2::new(-ang.sin(), ang.cos());
+        let pc = center + dir * (r * 0.55);
+        let mut pts = Vec::with_capacity(16);
+        for k in 0..16 {
+            let a = k as f32 / 16.0 * std::f32::consts::TAU;
+            let along = a.cos() * r * 0.54 * (1.0 - 0.12 * a.cos().max(0.0).powi(4));
+            let across = a.sin() * r * 0.36;
+            pts.push(pc + dir * along + perp * across);
+        }
+        p.add(Shape::convex_polygon(pts, petal_col, Stroke::NONE));
+    }
+    p.circle_filled(center, r * 0.22, heart_col);
 }
 
 /// Paint the regional watermark onto a surface. `strength` scales all alpha
@@ -168,19 +194,19 @@ pub fn paint_watermark(painter: &Painter, rect: Rect, theme: &ChromeTheme, stren
             );
         }
         RegionStyle::Japanese => {
-            // Rising sun.
-            let sun = Pos2::new(rect.right() - 102.0, rect.top() + 108.0);
-            let sun_a = if dark { 34.0 } else { 42.0 };
-            p.circle_filled(sun, 62.0, with_alpha(theme.warm, a(sun_a)));
+            // Soft rising sun.
+            let sun = Pos2::new(rect.right() - 98.0, rect.top() + 104.0);
+            let sun_a = if dark { 30.0 } else { 34.0 };
+            p.circle_filled(sun, 58.0, with_alpha(theme.warm, a(sun_a)));
             p.circle_stroke(
                 sun,
-                62.0,
-                Stroke::new(1.0_f32, with_alpha(theme.warm, a(72.0))),
+                58.0,
+                Stroke::new(1.0_f32, with_alpha(theme.warm, a(64.0))),
             );
-            // Seigaiha waves along the lower edge.
-            let wave = with_alpha(theme.accent, a(if dark { 42.0 } else { 34.0 }));
-            let row_gap = 17.0;
-            for row in 0..3 {
+            // Two quiet rows of seigaiha waves along the lower edge.
+            let wave = with_alpha(theme.accent, a(if dark { 34.0 } else { 26.0 }));
+            let row_gap = 18.0;
+            for row in 0..2 {
                 let base_y = rect.bottom() - 7.0 - row as f32 * row_gap;
                 let offset = if row % 2 == 0 { 0.0 } else { 24.0 };
                 let mut x = rect.left() - 32.0 + offset;
@@ -196,18 +222,70 @@ pub fn paint_watermark(painter: &Painter, rect: Rect, theme: &ChromeTheme, stren
                     x += 48.0;
                 }
             }
-            // A single ensō-like arc breathing in the lower-left.
-            let c = Pos2::new(rect.left() + 70.0, rect.bottom() - 86.0);
+            // A faint ensō-like arc breathing in the lower-left.
+            let c = Pos2::new(rect.left() + 68.0, rect.bottom() - 84.0);
             let mut pts = Vec::with_capacity(26);
             for i in 0..=24 {
                 let ang = -0.9 + i as f32 / 24.0 * 4.9;
-                let rr = 26.0 + (i as f32 / 24.0) * 1.8;
+                let rr = 24.0 + (i as f32 / 24.0) * 1.8;
                 pts.push(Pos2::new(c.x + rr * ang.cos(), c.y + rr * ang.sin()));
             }
             p.add(Shape::line(
                 pts,
-                Stroke::new(1.5_f32, with_alpha(theme.muted, a(42.0))),
+                Stroke::new(1.4_f32, with_alpha(theme.muted, a(34.0))),
             ));
+
+            // Scattered sakura blossoms — the gentle signature of the
+            // Japanese shoujo palette.
+            let w = rect.width();
+            let h = rect.height();
+            let petal_col = with_alpha(
+                mix(theme.warm, theme.accent, 0.30),
+                a(if dark { 46.0 } else { 42.0 }),
+            );
+            let heart_col = with_alpha(theme.accent, a(if dark { 84.0 } else { 70.0 }));
+            let blossoms = [
+                (
+                    rect.left() + w * 0.24,
+                    rect.top() + 62.0,
+                    12.0_f32,
+                    0.35_f32,
+                ),
+                (rect.left() + w * 0.72, rect.top() + 48.0, 9.0, 1.20),
+                (rect.right() - 46.0, rect.top() + h * 0.50, 11.0, 0.20),
+                (rect.left() + w * 0.42, rect.bottom() - 62.0, 10.0, 0.85),
+                (rect.right() - w * 0.18, rect.bottom() - 42.0, 8.5, 1.55),
+            ];
+            for (bx, by, br, rot) in blossoms {
+                if bx - br > rect.left() && bx + br < rect.right() {
+                    paint_blossom(&p, Pos2::new(bx, by), br, rot, petal_col, heart_col);
+                }
+            }
+            // A few loose petals drifting near the blossoms.
+            for (k, (bx, by, br, rot)) in blossoms.iter().enumerate() {
+                let (sx, sy) = (
+                    bx + if k % 2 == 0 { br * 1.4 } else { -br * 1.2 },
+                    by + br * (0.9 + 0.3 * (k % 3) as f32),
+                );
+                let ang = rot + 0.7;
+                let dir = Vec2::new(ang.cos(), ang.sin());
+                let perp = Vec2::new(-ang.sin(), ang.cos());
+                let mut pts = Vec::with_capacity(10);
+                for j in 0..10 {
+                    let aa = j as f32 / 10.0 * std::f32::consts::TAU;
+                    let along = aa.cos() * br * 0.42;
+                    let across = aa.sin() * br * 0.22;
+                    pts.push(Pos2::new(sx, sy) + dir * along + perp * across);
+                }
+                p.add(Shape::convex_polygon(
+                    pts,
+                    with_alpha(
+                        mix(theme.warm, theme.surface, 0.25),
+                        a(if dark { 38.0 } else { 32.0 }),
+                    ),
+                    Stroke::NONE,
+                ));
+            }
         }
         RegionStyle::British => {
             // Whisper-quiet tartan bands: a suggestion of tweed, never a

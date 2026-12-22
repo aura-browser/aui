@@ -69,7 +69,7 @@ pub enum RegionStyle {
 
 impl Default for RegionStyle {
     fn default() -> Self {
-        RegionStyle::Classic
+        RegionStyle::Japanese
     }
 }
 
@@ -83,10 +83,10 @@ impl RegionStyle {
 
     pub fn parse(name: &str) -> Self {
         match name {
+            "classic" => RegionStyle::Classic,
             "chinese" => RegionStyle::Chinese,
-            "japanese" => RegionStyle::Japanese,
             "british" => RegionStyle::British,
-            _ => RegionStyle::Classic,
+            _ => RegionStyle::Japanese,
         }
     }
 
@@ -218,19 +218,19 @@ impl ThemeTokens {
                     sky: "#D8E4DC".into(),
                 },
                 RegionStyle::Japanese => ThemeTokens {
-                    bg: "#F4F1EA".into(),
-                    surface: "#FCFAF5".into(),
-                    surface2: "#EAE6DC".into(),
-                    text: "#232936".into(),
-                    muted: "#767D8C".into(),
-                    border: "#D9D4C7".into(),
-                    accent: "#2E4E7E".into(),
-                    accent_soft: "#E1E8F3".into(),
-                    accent_ink: "#223B61".into(),
-                    warm: "#C4767A".into(),
-                    danger: "#B04A4D".into(),
-                    on_accent: "#FFFFFF".into(),
-                    sky: "#DDE8EA".into(),
+                    bg: "#FBF3F6".into(),
+                    surface: "#FFFBFD".into(),
+                    surface2: "#F8E8EF".into(),
+                    text: "#3B2B33".into(),
+                    muted: "#917887".into(),
+                    border: "#EED6DF".into(),
+                    accent: "#D96C8E".into(),
+                    accent_soft: "#FBE1EA".into(),
+                    accent_ink: "#922F52".into(),
+                    warm: "#E8A4A8".into(),
+                    danger: "#C24B63".into(),
+                    on_accent: "#FFF9FB".into(),
+                    sky: "#EAE2F7".into(),
                 },
                 RegionStyle::British => ThemeTokens {
                     bg: "#F1EADC".into(),
@@ -281,19 +281,19 @@ impl ThemeTokens {
                     sky: "#25362F".into(),
                 },
                 RegionStyle::Japanese => ThemeTokens {
-                    bg: "#0F1219".into(),
-                    surface: "#171C27".into(),
-                    surface2: "#212836".into(),
-                    text: "#ECEFF5".into(),
-                    muted: "#98A2B4".into(),
-                    border: "#2D384C".into(),
-                    accent: "#8FB2DE".into(),
-                    accent_soft: "#1E2D43".into(),
-                    accent_ink: "#D8E7FB".into(),
-                    warm: "#E0A0A3".into(),
-                    danger: "#F08D8D".into(),
-                    on_accent: "#0E1928".into(),
-                    sky: "#2B3346".into(),
+                    bg: "#1A141C".into(),
+                    surface: "#241B27".into(),
+                    surface2: "#2E2432".into(),
+                    text: "#F7EDF2".into(),
+                    muted: "#BCA7B4".into(),
+                    border: "#463748".into(),
+                    accent: "#F2A1BC".into(),
+                    accent_soft: "#3B2633".into(),
+                    accent_ink: "#FFDCE8".into(),
+                    warm: "#E9B7C0".into(),
+                    danger: "#F28AA0".into(),
+                    on_accent: "#341321".into(),
+                    sky: "#35304A".into(),
                 },
                 RegionStyle::British => ThemeTokens {
                     bg: "#111513".into(),
@@ -320,12 +320,12 @@ impl ThemeTokens {
         let white = "#FFFFFF";
         if !dark {
             ThemeTokens {
-                bg: mix_hex(&self.bg, &self.accent, 0.055),
-                surface: mix_hex(&self.surface, &self.accent, 0.018),
-                surface2: mix_hex(&self.surface2, &self.accent, 0.085),
+                bg: mix_hex(&self.bg, &self.accent, 0.04),
+                surface: mix_hex(&self.surface, &self.accent, 0.012),
+                surface2: mix_hex(&self.surface2, &self.accent, 0.06),
                 text: self.text.clone(),
                 muted: self.muted.clone(),
-                border: mix_hex(&self.border, &self.accent, 0.09),
+                border: mix_hex(&self.border, &self.accent, 0.08),
                 accent: self.accent.clone(),
                 accent_soft: mix_hex(&self.accent_soft, &self.accent, 0.05),
                 accent_ink: self.accent_ink.clone(),
@@ -450,6 +450,6 @@ mod tests {
             assert_eq!(RegionStyle::parse(region.as_str()), region);
         }
         assert_eq!(UiStyle::parse("nonsense"), UiStyle::Material);
-        assert_eq!(RegionStyle::parse("nonsense"), RegionStyle::Classic);
+        assert_eq!(RegionStyle::parse("nonsense"), RegionStyle::Japanese);
     }
 }
