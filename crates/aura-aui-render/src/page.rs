@@ -773,7 +773,49 @@ impl<'a> DrawCtx<'a> {
                         self.theme.warm,
                         if dark { 30.0 } else { 24.0 },
                     );
-                    paint_paper_grain(&p, rect, dark, if dark { 0.75 } else { 1.0 });
+                    // A soft aged vignette hugging the deckled edge of the
+                    // folio, like foxed paper left in a drawer.
+                    let shade = mix(self.theme.warm, self.theme.text, 0.55);
+                    let edge_a = if dark { 34 } else { 22 };
+                    let band = 26.0_f32;
+                    if rect.height() > band * 3.0 && rect.width() > band * 3.0 {
+                        let top_band = Rect::from_min_size(rect.min, Vec2::new(rect.width(), band));
+                        paint_linear_gradient(
+                            &p,
+                            top_band,
+                            &[with_alpha(shade, edge_a), with_alpha(shade, 0)],
+                            true,
+                        );
+                        let bot_band = Rect::from_min_max(
+                            Pos2::new(rect.left(), rect.bottom() - band),
+                            rect.max,
+                        );
+                        paint_linear_gradient(
+                            &p,
+                            bot_band,
+                            &[with_alpha(shade, 0), with_alpha(shade, edge_a)],
+                            true,
+                        );
+                        let left_band =
+                            Rect::from_min_size(rect.min, Vec2::new(band, rect.height()));
+                        paint_linear_gradient(
+                            &p,
+                            left_band,
+                            &[with_alpha(shade, edge_a), with_alpha(shade, 0)],
+                            false,
+                        );
+                        let right_band = Rect::from_min_max(
+                            Pos2::new(rect.right() - band, rect.top()),
+                            rect.max,
+                        );
+                        paint_linear_gradient(
+                            &p,
+                            right_band,
+                            &[with_alpha(shade, 0), with_alpha(shade, edge_a)],
+                            false,
+                        );
+                    }
+                    paint_paper_grain(&p, rect, dark, if dark { 0.78 } else { 1.0 });
                     // A hairline sepia rule just inside the page edge, as on
                     // an archival folio. Hollow corner cut-outs are added by
                     // the shell card frame.
