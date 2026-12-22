@@ -1,0 +1,22 @@
+[workspace]
+resolver = "2"
+members = ["crates/aura-aui", "crates/aura-aui-render"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["Aura contributors"]
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+egui = "0.32.3"
+aura-aui = { path = "crates/aura-aui" }
+aura-aui-render = { path = "crates/aura-aui-render" }
+
+[profile.dev]
+opt-level = 1
+debug = 1
+
+[profile.dev.package."*"]
+opt-level = 2

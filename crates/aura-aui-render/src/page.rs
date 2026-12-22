@@ -1,0 +1,1508 @@
+//! Painting and interaction for AuraUI pages. Walks the widget tree and its
+//! cached layout tree in lockstep, handles clicks/typing/scrolling, loads
+//! images through the engine and paints everything with egui's painter.
+
+use crate::host::{AuiHost, HostImage};
+use crate::icons::paint_icon;
+use crate::layout::{font_family, LayoutNode, LayoutTree};
+use crate::theme::{mix, with_alpha, ChromeTheme};
+use aura_aui::widget::{CallbackArg, WidgetNode};
+use egui::{
+    self, Color32, CornerRadius, CursorIcon, FontId, Id, Key, Margin, Pos2, Rect, Response,
+    RichText, Sense, Shape, Stroke, StrokeKind, TextureOptions, Ui, Vec2,
+};
+use std::collections::{HashMap, HashSet, VecDeque};
+
+/// Cached, immutable snapshot of one rendered page + its layout.
+pub struct PageCache {
+    pub tab_id: u64,
+    pub epoch: u64,
+    pub dark: bool,
+    pub images_version: u64,
+    pub viewport: Rect,
+    pub tree: WidgetNode,
+    pub layout: LayoutTree,
+}
+
+/// Build the immutable snapshot + layout for one rendered page tree.
+///
+/// The caller (host application) supplies the validated widget tree and its
+/// version metadata; the renderer asks `host.lookup_image` for image
+/// dimensions while laying out `Image` widgets.
+#[allow(clippy::too_many_arguments)]
+pub fn build_page_cache(
+    ctx: &egui::Context,
+    host: &mut dyn AuiHost,
+    tab_id: u64,
+    epoch: u64,
+    images_version: u64,
+    tree: WidgetNode,
+    viewport: Rect,
+    theme: &ChromeTheme,
+) -> PageCache {
+    let theme_layout = theme.layout.clone();
+    let layout =
+        crate::layout::layout_page(ctx, &theme_layout, &tree, viewport.size(), &mut |src| {
+            host.lookup_image(src)
+        });
+    PageCache {
+        tab_id,
+        epoch,
+        dark: theme.dark,
+        images_version,
+        viewport,
+        tree,
+        layout,
+    }
+}
+
+#[derive(Default)]
+pub struct PageState {
+    /// Scroll offsets keyed by scroll node id (Page root and Scroll widgets).
+    pub scroll: HashMap<u64, f32>,
+    pub hover_scroll: Option<u64>,
+    pub textures: HashMap<String, egui::TextureHandle>,
+    pub texture_order: VecDeque<String>,
+    pub autofocus_done: HashSet<u64>,
+}
+
+struct ScrollHit {
+    id: u64,
+    max_scroll: f32,
+}
+
+fn find_scroll_target(
+    node: &LayoutNode,
+    origin: Pos2,
+    pointer: Pos2,
+    scroll: &HashMap<u64, f32>,
+    out: &mut Option<ScrollHit>,
+) {
+    let rect = Rect::from_min_size(origin + node.rect.min.to_vec2(), node.rect.size());
+    if !rect.contains(pointer) {
+        return;
+    }
+    let mut child_origin = rect.min;
+    if let Some(content_h) = node.scroll_content {
+        let view_h = rect.height();
+        let max_scroll = (content_h - view_h).max(0.0);
+        if max_scroll > 0.5 {
+            *out = Some(ScrollHit {
+                id: node.id,
+                max_scroll,
+            });
+        }
+        let off = scroll
+            .get(&node.id)
+            .copied()
+            .unwrap_or(0.0)
+            .clamp(0.0, max_scroll);
+        child_origin.y -= off;
+    }
+    for child in &node.children {
+        find_scroll_target(child, child_origin, pointer, scroll, out);
+    }
+}
+
+fn offset_for(scroll: &HashMap<u64, f32>, node: &LayoutNode) -> f32 {
+    let Some(content_h) = node.scroll_content else {
+        return 0.0;
+    };
+    let max_scroll = (content_h - node.rect.height()).max(0.0);
+    scroll
+        .get(&node.id)
+        .copied()
+        .unwrap_or(0.0)
+        .clamp(0.0, max_scroll)
+}
+
+/// Draw the page into `viewport_rect`. The cache must have been built for
+/// this tab, viewport, theme and image version.
+pub fn draw_page(
+    ui: &mut Ui,
+    host: &mut dyn AuiHost,
+    theme: &ChromeTheme,
+    cache: &PageCache,
+    state: &mut PageState,
+    viewport_rect: Rect,
+) {
+    let (pointer, wheel, time) =
+        ui.input(|i| (i.pointer.hover_pos(), i.smooth_scroll_delta.y, i.time));
+    state.hover_scroll = None;
+    if let Some(p) = pointer {
+        if viewport_rect.contains(p) {
+            let mut hit: Option<ScrollHit> = None;
+            find_scroll_target(
+                &cache.layout.root,
+                viewport_rect.min,
+                p,
+                &state.scroll,
+                &mut hit,
+            );
+            if let Some(h) = &hit {
+                state.hover_scroll = Some(h.id);
+                if wheel.abs() > 0.01 && !ui.ctx().wants_keyboard_input() {
+                    // egui reports wheel-down as a negative y delta; scrolling
+                    // down increases the content offset.
+                    let cur = state.scroll.get(&h.id).copied().unwrap_or(0.0);
+                    let next = (cur - wheel).clamp(0.0, h.max_scroll);
+                    state.scroll.insert(h.id, next);
+                }
+            }
+        }
+    }
+    let painter = ui.painter().clone();
+    let mut dc = DrawCtx {
+        ui,
+        painter,
+        host,
+        theme,
+        state,
+        pointer,
+        time,
+    };
+    dc.draw_node(
+        &cache.layout.root,
+        &cache.tree,
+        viewport_rect.min,
+        viewport_rect,
+        0,
+        theme.canvas,
+    );
+}
+
+/// Apply keyboard scrolling to the page. Returns true when a key was used.
+pub fn keyboard_scroll(ui: &Ui, cache: &PageCache, state: &mut PageState) -> bool {
+    if ui.ctx().wants_keyboard_input() {
+        return false;
+    }
+    let (down, up, page_down, page_up, home, end, space, shift) = ui.input(|i| {
+        (
+            i.key_pressed(Key::ArrowDown),
+            i.key_pressed(Key::ArrowUp),
+            i.key_pressed(Key::PageDown),
+            i.key_pressed(Key::PageUp),
+            i.key_pressed(Key::Home) && !i.modifiers.ctrl && !i.modifiers.command,
+            i.key_pressed(Key::End) && !i.modifiers.ctrl && !i.modifiers.command,
+            i.key_pressed(Key::Space),
+            i.modifiers.shift,
+        )
+    });
+    if !(down || up || page_down || page_up || home || end || space) {
+        return false;
+    }
+    let target_id = state.hover_scroll.unwrap_or(cache.layout.root.id);
+    // Find the scroll node by id.
+    fn find<'a>(node: &'a LayoutNode, id: u64) -> Option<&'a LayoutNode> {
+        if node.id == id {
+            return Some(node);
+        }
+        for c in &node.children {
+            if let Some(f) = find(c, id) {
+                return Some(f);
+            }
+        }
+        None
+    }
+    let Some(target) = find(&cache.layout.root, target_id) else {
+        return false;
+    };
+    let Some(content_h) = target.scroll_content else {
+        return false;
+    };
+    let view_h = target.rect.height();
+    let max_scroll = (content_h - view_h).max(0.0);
+    if max_scroll <= 0.5 {
+        return false;
+    }
+    let cur = state.scroll.get(&target_id).copied().unwrap_or(0.0);
+    let step = 64.0;
+    let page = (view_h * 0.85).max(80.0);
+    let next = if down {
+        cur + step
+    } else if up {
+        cur - step
+    } else if page_down || (space && !shift) {
+        cur + page
+    } else if page_up || (space && shift) {
+        cur - page
+    } else if home {
+        0.0
+    } else if end {
+        max_scroll
+    } else {
+        cur
+    };
+    state.scroll.insert(target_id, next.clamp(0.0, max_scroll));
+    true
+}
+
+// ---------------------------------------------------------------------------
+// Drawing context
+// ---------------------------------------------------------------------------
+
+struct DrawCtx<'a> {
+    ui: &'a mut Ui,
+    painter: egui::Painter,
+    host: &'a mut dyn AuiHost,
+    theme: &'a ChromeTheme,
+    state: &'a mut PageState,
+    pointer: Option<Pos2>,
+    time: f64,
+}
+
+fn clip_painter(painter: &egui::Painter, clip: Rect) -> egui::Painter {
+    painter.with_clip_rect(clip)
+}
+
+pub fn paint_soft_shadow(
+    painter: &egui::Painter,
+    rect: Rect,
+    radius: f32,
+    strength: f32,
+    dark: bool,
+) {
+    // Layered rounded rectangles approximate a Gaussian drop shadow without
+    // needing a blur pass.
+    let base_alpha = if dark { 46.0 } else { 16.0 } * strength;
+    let layers = 7;
+    for i in (0..layers).rev() {
+        let grow = 1.2 + i as f32 * 1.25;
+        let alpha = (base_alpha * (1.0 - i as f32 / layers as f32).powf(1.6)).round() as u8;
+        if alpha == 0 {
+            continue;
+        }
+        let r = rect
+            .expand2(Vec2::new(grow, grow + 1.2))
+            .translate(Vec2::new(0.0, 1.6 + grow * 0.35));
+        painter.rect_filled(
+            r,
+            CornerRadius::same(((radius + grow) as u8).min(255)),
+            Color32::from_rgba_unmultiplied(8, 14, 11, alpha),
+        );
+    }
+}
+
+pub fn paint_linear_gradient(
+    painter: &egui::Painter,
+    rect: Rect,
+    colors: &[Color32],
+    vertical: bool,
+) {
+    if colors.is_empty() {
+        return;
+    }
+    if colors.len() == 1 {
+        painter.rect_filled(rect, 0.0, colors[0]);
+        return;
+    }
+    use egui::epaint::{Mesh, Vertex, WHITE_UV};
+    let mut mesh = Mesh::default();
+    let n = colors.len();
+    for (i, c) in colors.iter().enumerate() {
+        let t = i as f32 / (n - 1) as f32;
+        if vertical {
+            let y = rect.top() + rect.height() * t;
+            mesh.vertices.push(Vertex {
+                pos: Pos2::new(rect.left(), y),
+                uv: WHITE_UV,
+                color: *c,
+            });
+            mesh.vertices.push(Vertex {
+                pos: Pos2::new(rect.right(), y),
+                uv: WHITE_UV,
+                color: *c,
+            });
+        } else {
+            let x = rect.left() + rect.width() * t;
+            mesh.vertices.push(Vertex {
+                pos: Pos2::new(x, rect.top()),
+                uv: WHITE_UV,
+                color: *c,
+            });
+            mesh.vertices.push(Vertex {
+                pos: Pos2::new(x, rect.bottom()),
+                uv: WHITE_UV,
+                color: *c,
+            });
+        }
+    }
+    for i in 0..(n - 1) {
+        let a = (i * 2) as u32;
+        mesh.indices
+            .extend_from_slice(&[a, a + 1, a + 2, a + 1, a + 3, a + 2]);
+    }
+    painter.add(Shape::mesh(mesh));
+}
+
+impl<'a> DrawCtx<'a> {
+    fn call(&mut self, widget_id: u64, prop: &str, args: &[CallbackArg], gesture: bool) {
+        self.host.invoke_callback(widget_id, prop, args, gesture);
+    }
+
+    fn interact(&self, rect: Rect, clip: Rect, id: Id, sense: Sense) -> Option<Response> {
+        let ir = rect.intersect(clip);
+        if ir.width() <= 0.5 || ir.height() <= 0.5 {
+            return None;
+        }
+        Some(self.ui.interact(ir, id, sense))
+    }
+
+    fn hover(&mut self, resp: &Response, id: Id) -> f32 {
+        self.ui
+            .ctx()
+            .animate_bool_with_time(id.with("hv"), resp.hovered(), 0.1)
+    }
+
+    fn draw_node(
+        &mut self,
+        ln: &LayoutNode,
+        widget: &WidgetNode,
+        origin: Pos2,
+        clip: Rect,
+        depth: usize,
+        behind: Color32,
+    ) {
+        if depth > 80 || !clip.is_positive() {
+            return;
+        }
+        let rect = Rect::from_min_size(origin + ln.rect.min.to_vec2(), ln.rect.size());
+        let visible = rect.intersects(clip);
+        let tag = widget.tag.as_str();
+
+        // Containers with custom child pairing / scrolling.
+        match tag {
+            "Page" => {
+                let page_bg = self.paint_page_background(widget, rect, clip);
+                let off = offset_for(&self.state.scroll, ln);
+                let scroll = ln.scroll_content.is_some();
+                let child_clip = clip.intersect(rect);
+                if let Some(inner) = ln.children.first() {
+                    let origin_children = Pos2::new(
+                        rect.left() + inner.rect.left(),
+                        rect.top() + inner.rect.top() - if scroll { off } else { 0.0 },
+                    );
+                    for (lc, wc) in inner.children.iter().zip(widget.children.iter()) {
+                        self.draw_node(lc, wc, origin_children, child_clip, depth + 1, page_bg);
+                    }
+                }
+                if scroll {
+                    self.paint_scrollbar(ln, rect, off, clip);
+                }
+                return;
+            }
+            "Scroll" => {
+                let off = offset_for(&self.state.scroll, ln);
+                let child_clip = clip.intersect(rect);
+                if let Some(inner) = ln.children.first() {
+                    let origin_children = Pos2::new(
+                        rect.left() + inner.rect.left(),
+                        rect.top() + inner.rect.top() - off,
+                    );
+                    for (lc, wc) in inner.children.iter().zip(widget.children.iter()) {
+                        self.draw_node(lc, wc, origin_children, child_clip, depth + 1, behind);
+                    }
+                }
+                self.paint_scrollbar(ln, rect, off, clip);
+                return;
+            }
+            "Positioned" => {
+                if let (Some(lc), Some(wc)) = (ln.children.first(), widget.children.first()) {
+                    self.draw_node(lc, wc, rect.min, clip, depth + 1, behind);
+                }
+                return;
+            }
+            _ => {}
+        }
+
+        // Wrapper widgets with no visuals of their own.
+        match tag {
+            "Column" | "Row" | "Wrap" | "Center" | "SizedBox" | "Expanded" | "Spacer" => {}
+            "Card" => {
+                if visible {
+                    self.paint_card(widget, rect, clip, behind);
+                }
+            }
+            "Stack" => {}
+            "Text" => {
+                if visible {
+                    self.paint_text(widget, ln, rect, clip);
+                }
+            }
+            "Link" => {
+                if visible {
+                    self.paint_link(widget, ln, rect, clip);
+                }
+            }
+            "Code" => {
+                if visible {
+                    self.paint_code(widget, ln, rect, clip);
+                }
+            }
+            "Divider" => {
+                if visible {
+                    let p = clip_painter(&self.painter, clip.intersect(rect));
+                    let col = widget
+                        .color_prop("color")
+                        .map(crate::theme::c32)
+                        .unwrap_or(with_alpha(self.theme.border, 220));
+                    p.rect_filled(rect, 0.0, col);
+                }
+            }
+            "Icon" => {
+                if visible {
+                    let p = clip_painter(&self.painter, clip.intersect(rect));
+                    let name = widget.str_prop("name").unwrap_or("info");
+                    let col = widget
+                        .color_prop("color")
+                        .map(crate::theme::c32)
+                        .unwrap_or(self.theme.text);
+                    let s = rect.width().min(rect.height());
+                    let sq = Rect::from_center_size(rect.center(), Vec2::splat(s));
+                    paint_icon(&p, sq, name, col);
+                }
+            }
+            "Image" => {
+                if visible {
+                    self.paint_image(widget, ln, rect, clip);
+                }
+            }
+            "Button" => {
+                if visible {
+                    self.paint_button(widget, ln, rect, clip);
+                }
+            }
+            "IconButton" => {
+                if visible {
+                    self.paint_icon_button(widget, rect, clip);
+                }
+            }
+            "TextField" => {
+                if visible {
+                    self.paint_text_field(widget, rect, clip);
+                }
+            }
+            "Checkbox" => {
+                if visible {
+                    self.paint_toggle(widget, ln, rect, clip, false);
+                }
+            }
+            "Switch" => {
+                if visible {
+                    self.paint_toggle(widget, ln, rect, clip, true);
+                }
+            }
+            "Spinner" => {
+                if visible {
+                    self.paint_spinner(widget, rect, clip);
+                }
+            }
+            "ProgressBar" => {
+                if visible {
+                    self.paint_progress(widget, rect, clip);
+                }
+            }
+            "Badge" => {
+                if visible {
+                    self.paint_badge(widget, ln, rect, clip);
+                }
+            }
+            "Chip" => {
+                if visible {
+                    self.paint_chip(widget, ln, rect, clip);
+                }
+            }
+            _ => {}
+        }
+
+        // Generic children (layout node children pair 1:1 with widget children).
+        let child_clip = if tag == "Stack" && widget.bool_prop("clip", false) {
+            clip.intersect(rect)
+        } else if tag == "Card" && widget.bool_prop("clip", false) {
+            clip.intersect(rect)
+        } else {
+            clip
+        };
+        if !matches!(
+            tag,
+            "Text"
+                | "Code"
+                | "Divider"
+                | "Icon"
+                | "Image"
+                | "Spinner"
+                | "ProgressBar"
+                | "Badge"
+                | "Link"
+        ) {
+            let child_behind = if tag == "Card" {
+                self.card_bg(widget)
+            } else {
+                behind
+            };
+            for (lc, wc) in ln.children.iter().zip(widget.children.iter()) {
+                self.draw_node(lc, wc, rect.min, child_clip, depth + 1, child_behind);
+            }
+        }
+    }
+
+    fn paint_scrollbar(&self, ln: &LayoutNode, rect: Rect, off: f32, clip: Rect) {
+        let Some(content_h) = ln.scroll_content else {
+            return;
+        };
+        let view_h = rect.height();
+        if content_h <= view_h + 1.0 || view_h < 24.0 {
+            return;
+        }
+        let p = clip_painter(&self.painter, clip.intersect(rect));
+        let bar_w = 5.0;
+        let x = rect.right() - 9.0;
+        let top = rect.top() + 8.0;
+        let bot = rect.bottom() - 8.0;
+        let track_h = (bot - top).max(10.0);
+        let thumb_h = (view_h / content_h * track_h).clamp(26.0, track_h);
+        let max_scroll = (content_h - view_h).max(1.0);
+        let y = top + (off / max_scroll).clamp(0.0, 1.0) * (track_h - thumb_h);
+        let color = with_alpha(self.theme.text, if self.theme.dark { 70 } else { 46 });
+        p.rect_filled(
+            Rect::from_min_size(Pos2::new(x, y), Vec2::new(bar_w, thumb_h)),
+            CornerRadius::same(3),
+            color,
+        );
+    }
+
+    fn paint_page_background(&self, widget: &WidgetNode, rect: Rect, clip: Rect) -> Color32 {
+        let p = clip_painter(&self.painter, clip.intersect(rect));
+        if let Some(colors) = widget.colors_prop("gradient") {
+            let cols: Vec<Color32> = colors.iter().map(|c| crate::theme::c32(*c)).collect();
+            paint_linear_gradient(&p, rect, &cols, false);
+            let a = cols.first().copied().unwrap_or(self.theme.bg);
+            let b = cols.last().copied().unwrap_or(a);
+            mix(a, b, 0.5)
+        } else {
+            let bg = widget
+                .color_prop("background")
+                .map(crate::theme::c32)
+                .unwrap_or(self.theme.bg);
+            p.rect_filled(rect, 0.0, bg);
+            bg
+        }
+    }
+
+    fn card_bg(&self, widget: &WidgetNode) -> Color32 {
+        if let Some(colors) = widget.colors_prop("gradient") {
+            let a = colors
+                .first()
+                .map(|c| crate::theme::c32(*c))
+                .unwrap_or(self.theme.surface);
+            let b = colors.last().map(|c| crate::theme::c32(*c)).unwrap_or(a);
+            mix(a, b, 0.5)
+        } else {
+            widget
+                .color_prop("background")
+                .map(crate::theme::c32)
+                .unwrap_or(self.theme.surface)
+        }
+    }
+
+    fn paint_card(&self, widget: &WidgetNode, rect: Rect, clip: Rect, behind: Color32) {
+        let radius = widget.num_prop("radius").unwrap_or(16.0) as f32;
+        let radius = radius
+            .clamp(0.0, 400.0)
+            .min(rect.width().min(rect.height()) * 0.5 + 0.5);
+        let shadow = match widget.prop("shadow") {
+            Some(aura_aui::PropValue::Str(s)) => s.as_str(),
+            Some(aura_aui::PropValue::Bool(true)) => "soft",
+            Some(aura_aui::PropValue::Bool(false)) => "none",
+            _ => "soft",
+        };
+        if shadow != "none" && rect.width() > 4.0 && rect.height() > 4.0 {
+            let strength = if shadow == "strong" { 1.9 } else { 1.0 };
+            paint_soft_shadow(&self.painter, rect, radius, strength, self.theme.dark);
+        }
+        let p = clip_painter(&self.painter, clip.intersect(rect.expand(1.0)));
+        if let Some(colors) = widget.colors_prop("gradient") {
+            let cols: Vec<Color32> = colors.iter().map(|c| crate::theme::c32(*c)).collect();
+            paint_linear_gradient(&p, rect, &cols, false);
+            if radius > 0.5 {
+                // A gradient can't be clipped to a rounded rect with a plain
+                // fill, so paint the gradient square and mask the four corner
+                // regions with the color that sits *behind* this card.
+                mask_rounded_corners(&p, rect, radius, [behind; 4]);
+            }
+        } else {
+            let bg = widget
+                .color_prop("background")
+                .map(crate::theme::c32)
+                .unwrap_or(self.theme.surface);
+            p.rect_filled(rect, CornerRadius::same(radius.round() as u8), bg);
+        }
+        if let Some(border) = widget.color_prop("border") {
+            let bw = widget.num_prop("borderWidth").unwrap_or(1.0) as f32;
+            p.rect_stroke(
+                rect,
+                CornerRadius::same(radius.round() as u8),
+                Stroke::new(bw.max(0.5), crate::theme::c32(border)),
+                StrokeKind::Inside,
+            );
+        }
+    }
+
+    fn paint_text(&self, widget: &WidgetNode, ln: &LayoutNode, rect: Rect, clip: Rect) {
+        let Some(g) = &ln.galley else { return };
+        let p = clip_painter(&self.painter, clip.intersect(rect));
+        // The galley was laid out with its own horizontal alignment: LEFT
+        // anchors at x = 0, Center around x = 0, RIGHT ending at x = 0. Place
+        // that anchor at the matching edge/centre of the widget rect.
+        let align = widget.str_prop("align").unwrap_or("start");
+        let gs = g.size();
+        let x = match align {
+            "center" => rect.center().x,
+            "end" => rect.right(),
+            _ => rect.left(),
+        };
+        let y = rect.top() + ((rect.height() - gs.y) * 0.5).max(0.0);
+        p.galley(Pos2::new(x, y), g.clone(), Color32::PLACEHOLDER);
+    }
+
+    fn paint_link(&mut self, widget: &WidgetNode, ln: &LayoutNode, rect: Rect, clip: Rect) {
+        let Some(g) = &ln.galley else { return };
+        let id = Id::new(("aui-link", widget.id));
+        let resp = self.interact(rect, clip, id, Sense::click());
+        let hovered = resp.as_ref().map(|r| r.hovered()).unwrap_or(false);
+        let p = clip_painter(&self.painter, clip.intersect(rect));
+        let base = widget
+            .color_prop("color")
+            .map(crate::theme::c32)
+            .unwrap_or(self.theme.accent);
+        let color = if let Some(r) = resp.as_ref().filter(|_| hovered) {
+            let t = self.hover(r, id);
+            mix(base, self.theme.text, 0.25 * t)
+        } else {
+            base
+        };
+        let gs = g.size();
+        let y = rect.top() + ((rect.height() - gs.y) * 0.5).max(0.0);
+        p.galley_with_override_text_color(Pos2::new(rect.left(), y), g.clone(), color);
+        if let Some(r) = &resp {
+            if r.hovered() {
+                self.ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+            }
+            if r.clicked() {
+                let href = widget.str_prop("href").unwrap_or("").to_string();
+                let new_tab = widget.str_prop("target") == Some("new");
+                self.host.activate_link(&href, new_tab);
+            }
+        }
+        let _ = hovered;
+    }
+
+    fn paint_code(&self, widget: &WidgetNode, ln: &LayoutNode, rect: Rect, clip: Rect) {
+        let radius = widget.num_prop("radius").unwrap_or(12.0) as f32;
+        let bg = widget
+            .color_prop("background")
+            .map(crate::theme::c32)
+            .unwrap_or(self.theme.layout.code_bg);
+        let p = clip_painter(&self.painter, clip.intersect(rect));
+        p.rect_filled(rect, CornerRadius::same(radius.round() as u8), bg);
+        p.rect_stroke(
+            rect,
+            CornerRadius::same(radius.round() as u8),
+            Stroke::new(
+                1.0_f32,
+                with_alpha(Color32::WHITE, if self.theme.dark { 14 } else { 18 }),
+            ),
+            StrokeKind::Inside,
+        );
+        if let Some(g) = &ln.galley {
+            let pad = widget.num_prop("padding").unwrap_or(16.0) as f32;
+            let inner_clip = clip.intersect(rect);
+            let cp = clip_painter(&self.painter, inner_clip);
+            cp.galley(
+                Pos2::new(rect.left() + pad, rect.top() + pad),
+                g.clone(),
+                Color32::PLACEHOLDER,
+            );
+        }
+    }
+
+    fn paint_image(&mut self, widget: &WidgetNode, ln: &LayoutNode, rect: Rect, clip: Rect) {
+        let radius = widget.num_prop("radius").unwrap_or(0.0) as f32;
+        let radius = radius.clamp(0.0, 400.0);
+        let radius_u8 = radius.round().clamp(0.0, 255.0) as u8;
+        let key = ln.image_key.clone().unwrap_or_default();
+        let entry = self.host.image_state(&key);
+        let p = clip_painter(&self.painter, clip.intersect(rect));
+        match entry {
+            HostImage::Loaded(img) => {
+                let tex = if let Some(t) = self.state.textures.get(&key) {
+                    t.clone()
+                } else {
+                    let color_image = egui::ColorImage::from_rgba_unmultiplied(
+                        [img.width as usize, img.height as usize],
+                        &img.rgba,
+                    );
+                    let handle = self.ui.ctx().load_texture(
+                        format!("aui-img:{key}"),
+                        color_image,
+                        TextureOptions::LINEAR,
+                    );
+                    self.state.textures.insert(key.clone(), handle.clone());
+                    self.state.texture_order.push_back(key.clone());
+                    while self.state.texture_order.len() > 72 {
+                        if let Some(old) = self.state.texture_order.pop_front() {
+                            if old != key {
+                                self.state.textures.remove(&old);
+                            }
+                        }
+                    }
+                    handle
+                };
+                let fit = widget.str_prop("fit").unwrap_or("cover");
+                let img_aspect = img.width as f32 / img.height.max(1) as f32;
+                let box_aspect = (rect.width() / rect.height().max(1.0)).max(0.001);
+                let (draw_rect, uv) = match fit {
+                    "contain" => {
+                        let (w, h) = if img_aspect > box_aspect {
+                            (rect.width(), rect.width() / img_aspect)
+                        } else {
+                            (rect.height() * img_aspect, rect.height())
+                        };
+                        (
+                            Rect::from_center_size(rect.center(), Vec2::new(w, h)),
+                            Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0)),
+                        )
+                    }
+                    "fill" => (
+                        rect,
+                        Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0)),
+                    ),
+                    _ => {
+                        // cover: crop the overflowing axis via UVs.
+                        let (u0, u1, v0, v1) = if img_aspect > box_aspect {
+                            let frac = box_aspect / img_aspect;
+                            let u0 = (1.0 - frac) * 0.5;
+                            (u0, u0 + frac, 0.0, 1.0)
+                        } else {
+                            let frac = img_aspect / box_aspect;
+                            let v0 = (1.0 - frac) * 0.5;
+                            (0.0, 1.0, v0, v0 + frac)
+                        };
+                        (
+                            rect,
+                            Rect::from_min_max(Pos2::new(u0, v0), Pos2::new(u1, v1)),
+                        )
+                    }
+                };
+                let cp = clip_painter(&self.painter, clip.intersect(draw_rect));
+                if radius_u8 == 0 {
+                    cp.image(tex.id(), draw_rect, uv, Color32::WHITE);
+                } else {
+                    // Use the Image widget for rounded corners; temporarily
+                    // restrict the UI clip to our scroll clip.
+                    let old = self.ui.clip_rect();
+                    self.ui.set_clip_rect(old.intersect(clip));
+                    let img_widget =
+                        egui::Image::new(egui::load::SizedTexture::new(tex.id(), draw_rect.size()))
+                            .fit_to_exact_size(draw_rect.size())
+                            .uv(uv)
+                            .corner_radius(CornerRadius::same(radius_u8));
+                    let _ = self.ui.put(draw_rect, img_widget);
+                    self.ui.set_clip_rect(old);
+                }
+            }
+            HostImage::Failed(_) => {
+                p.rect_filled(rect, CornerRadius::same(radius_u8), self.theme.surface2);
+                p.rect_stroke(
+                    rect,
+                    CornerRadius::same(radius_u8),
+                    Stroke::new(1.0_f32, self.theme.border),
+                    StrokeKind::Inside,
+                );
+                let s = rect.width().min(rect.height()).min(40.0);
+                let sq = Rect::from_center_size(rect.center(), Vec2::splat(s));
+                paint_icon(&p, sq, "image", with_alpha(self.theme.muted, 150));
+                let alt = widget.str_prop("alt").unwrap_or("");
+                if !alt.is_empty() && rect.height() > 70.0 {
+                    let galley = self.ui.painter().layout(
+                        alt.to_string(),
+                        FontId::new(12.5, font_family("sans", 500.0, false)),
+                        self.theme.muted,
+                        (rect.width() - 20.0).max(20.0),
+                    );
+                    p.galley(
+                        Pos2::new(rect.center().x - galley.size().x * 0.5, sq.bottom() + 8.0),
+                        galley,
+                        self.theme.muted,
+                    );
+                }
+            }
+            _ => {
+                // Loading placeholder: calm surface with a faint image glyph.
+                p.rect_filled(rect, CornerRadius::same(radius_u8), self.theme.surface2);
+                let s = rect.width().min(rect.height()).min(32.0);
+                let sq = Rect::from_center_size(rect.center(), Vec2::splat(s));
+                paint_icon(&p, sq, "image", with_alpha(self.theme.muted, 80));
+            }
+        }
+    }
+
+    fn variant_colors(&self, variant: &str) -> (Color32, Color32, Option<Color32>) {
+        match variant {
+            "primary" => (self.theme.accent, self.theme.on_accent, None),
+            "secondary" => (
+                self.theme.surface2,
+                self.theme.text,
+                Some(self.theme.border),
+            ),
+            "outline" => (
+                Color32::TRANSPARENT,
+                self.theme.accent,
+                Some(with_alpha(self.theme.accent, 150)),
+            ),
+            "soft" => (self.theme.accent_soft, self.theme.accent_ink, None),
+            "danger" => (self.theme.danger, Color32::from_rgb(0xFF, 0xF8, 0xF5), None),
+            _ => (Color32::TRANSPARENT, self.theme.text, None),
+        }
+    }
+
+    fn hovered_variant_colors(
+        &self,
+        variant: &str,
+        t: f32,
+        pressed: bool,
+        disabled: bool,
+        selected: bool,
+    ) -> (Color32, Color32, Option<Color32>) {
+        let (bg, fg, border) = self.variant_colors(variant);
+        let mut bg = bg;
+        let mut fg = fg;
+        let mut border = border;
+        if selected {
+            bg = self.theme.accent_soft;
+            fg = self.theme.accent_ink;
+            border = None;
+        }
+        match variant {
+            "primary" => {
+                bg = mix(
+                    bg,
+                    Color32::WHITE,
+                    0.10 * t + if pressed { 0.08 } else { 0.0 },
+                )
+            }
+            "danger" => {
+                bg = mix(
+                    bg,
+                    Color32::WHITE,
+                    0.10 * t + if pressed { 0.08 } else { 0.0 },
+                )
+            }
+            "secondary" => {
+                bg = mix(
+                    bg,
+                    self.theme.text,
+                    0.06 * t + if pressed { 0.05 } else { 0.0 },
+                )
+            }
+            "soft" => {
+                bg = mix(
+                    bg,
+                    self.theme.accent,
+                    0.10 * t + if pressed { 0.05 } else { 0.0 },
+                )
+            }
+            "outline" => {
+                bg = with_alpha(self.theme.accent, (0.08 * t * 255.0) as u8);
+                border = Some(mix(
+                    with_alpha(self.theme.accent, 150),
+                    self.theme.accent,
+                    t,
+                ));
+            }
+            _ => {
+                bg = with_alpha(self.theme.text, (0.07 * t * 255.0) as u8);
+                fg = mix(self.theme.text, self.theme.accent, 0.35 * t);
+            }
+        }
+        if selected && matches!(variant, "ghost" | "outline") {
+            bg = mix(self.theme.accent_soft, self.theme.accent, 0.10 * t);
+            fg = self.theme.accent_ink;
+        }
+        if disabled {
+            bg = with_alpha(bg, (bg.a() as f32 * 0.45) as u8);
+            fg = with_alpha(fg, 110);
+            border = border.map(|b| with_alpha(b, 80));
+        }
+        (bg, fg, border)
+    }
+
+    fn paint_button(&mut self, widget: &WidgetNode, ln: &LayoutNode, rect: Rect, clip: Rect) {
+        let disabled = widget.bool_prop("disabled", false);
+        let variant = widget.str_prop("variant").unwrap_or("primary");
+        let id = Id::new(("aui-button", widget.id));
+        let sense = if disabled {
+            Sense::hover()
+        } else {
+            Sense::click()
+        };
+        let resp = self.interact(rect, clip, id, sense);
+        let hovered = resp.as_ref().map(|r| r.hovered()).unwrap_or(false);
+        let pressed = resp
+            .as_ref()
+            .map(|r| r.is_pointer_button_down_on())
+            .unwrap_or(false);
+        let t = match &resp {
+            Some(r) => self.hover(r, id),
+            None => 0.0,
+        };
+        let (bg, fg, border) = self.hovered_variant_colors(variant, t, pressed, disabled, false);
+        let p = clip_painter(&self.painter, clip.intersect(rect));
+        let size = widget.str_prop("size").unwrap_or("md");
+        let radius = match size {
+            "sm" => 10.0,
+            "lg" => 14.0,
+            _ => 12.0,
+        };
+        if variant == "primary" || variant == "danger" {
+            if !disabled {
+                paint_soft_shadow(&p, rect, radius, 0.55, self.theme.dark);
+            }
+        }
+        let cr = CornerRadius::same(radius.round() as u8);
+        if bg.a() > 0 {
+            p.rect_filled(rect, cr, bg);
+        }
+        if let Some(b) = border {
+            p.rect_stroke(rect, cr, Stroke::new(1.0_f32, b), StrokeKind::Inside);
+        }
+        let (icon_size, font_size, gap) = match size {
+            "sm" => (16.0, 13.0, 6.0),
+            "lg" => (20.0, 16.0, 9.0),
+            _ => (18.0, 14.5, 8.0),
+        };
+        let icon = widget.str_prop("icon");
+        let g = ln.galley.as_ref();
+        let label_w = g.map(|x| x.size().x).unwrap_or(0.0);
+        let content_w = (if icon.is_some() { icon_size } else { 0.0 })
+            + if icon.is_some() && g.is_some() {
+                gap
+            } else {
+                0.0
+            }
+            + label_w;
+        let mut x = rect.center().x - content_w * 0.5;
+        if let Some(name) = icon {
+            let sq = Rect::from_center_size(
+                Pos2::new(x + icon_size * 0.5, rect.center().y),
+                Vec2::splat(icon_size),
+            );
+            paint_icon(&p, sq, name, fg);
+            x += icon_size + if g.is_some() { gap } else { 0.0 };
+        }
+        if let Some(galley) = g {
+            let gs = galley.size();
+            let y = rect.center().y - gs.y * 0.5;
+            p.galley_with_override_text_color(Pos2::new(x, y), galley.clone(), fg);
+        }
+        if let Some(r) = resp {
+            if hovered && !disabled {
+                self.ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+            }
+            if r.clicked() && !disabled {
+                self.call(widget.id, "onTap", &[], true);
+            }
+        }
+        let _ = font_size;
+    }
+
+    fn paint_icon_button(&mut self, widget: &WidgetNode, rect: Rect, clip: Rect) {
+        let disabled = widget.bool_prop("disabled", false);
+        let variant = widget.str_prop("variant").unwrap_or("ghost");
+        let selected = widget.bool_prop("selected", false);
+        let id = Id::new(("aui-iconbutton", widget.id));
+        let sense = if disabled {
+            Sense::hover()
+        } else {
+            Sense::click()
+        };
+        let resp = self.interact(rect, clip, id, sense);
+        let hovered = resp.as_ref().map(|r| r.hovered()).unwrap_or(false);
+        let pressed = resp
+            .as_ref()
+            .map(|r| r.is_pointer_button_down_on())
+            .unwrap_or(false);
+        let t = match &resp {
+            Some(r) => self.hover(r, id),
+            None => 0.0,
+        };
+        let (bg, fg, border) = self.hovered_variant_colors(variant, t, pressed, disabled, selected);
+        let p = clip_painter(&self.painter, clip.intersect(rect));
+        let radius = (rect.width().min(rect.height()) * 0.32).clamp(8.0, 14.0);
+        let cr = CornerRadius::same(radius.round() as u8);
+        if bg.a() > 0 {
+            p.rect_filled(rect, cr, bg);
+        }
+        if let Some(b) = border {
+            p.rect_stroke(rect, cr, Stroke::new(1.0_f32, b), StrokeKind::Inside);
+        }
+        let s = (rect.width().min(rect.height()) * 0.48).clamp(14.0, 22.0);
+        let sq = Rect::from_center_size(rect.center(), Vec2::splat(s));
+        paint_icon(&p, sq, widget.str_prop("icon").unwrap_or("info"), fg);
+        if let Some(r) = resp {
+            let mut r = r;
+            if let Some(tip) = widget.str_prop("tooltip") {
+                if !tip.is_empty() {
+                    r = r.on_hover_text(tip);
+                }
+            }
+            if hovered && !disabled {
+                self.ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+            }
+            if r.clicked() && !disabled {
+                self.call(widget.id, "onTap", &[], true);
+            }
+        }
+    }
+
+    fn paint_text_field(&mut self, widget: &WidgetNode, rect: Rect, clip: Rect) {
+        let disabled = widget.bool_prop("disabled", false);
+        let id = Id::new(("aui-tf", widget.id));
+        let focused = self.ui.memory(|m| m.has_focus(id));
+        let pointer_in = self.pointer.map(|p| rect.contains(p)).unwrap_or(false);
+        let size = widget.num_prop("size").unwrap_or(15.0).clamp(11.0, 36.0) as f32;
+        let radius = 12.0_f32.min(rect.height() * 0.35);
+        let cr = CornerRadius::same(radius.round() as u8);
+        let bg = if disabled {
+            with_alpha(self.theme.surface2, 190)
+        } else {
+            self.theme.surface
+        };
+        let border_col = if disabled {
+            with_alpha(self.theme.border, 150)
+        } else if focused {
+            self.theme.accent
+        } else if pointer_in {
+            mix(self.theme.border, self.theme.accent, 0.45)
+        } else {
+            self.theme.border
+        };
+        let p = clip_painter(&self.painter, clip.intersect(rect));
+        p.rect_filled(rect, cr, bg);
+        p.rect_stroke(
+            rect,
+            cr,
+            Stroke::new(if focused { 1.6_f32 } else { 1.0_f32 }, border_col),
+            StrokeKind::Inside,
+        );
+        let icon = widget.str_prop("icon");
+        let left = rect.left() + if icon.is_some() { 38.0 } else { 14.0 };
+        if let Some(name) = icon {
+            let sq = Rect::from_center_size(
+                Pos2::new(rect.left() + 22.0, rect.center().y),
+                Vec2::splat(17.0),
+            );
+            paint_icon(
+                &p,
+                sq,
+                name,
+                if focused {
+                    self.theme.accent
+                } else {
+                    self.theme.muted
+                },
+            );
+        }
+        let inner = Rect::from_min_max(
+            Pos2::new(left, rect.top()),
+            Pos2::new(rect.right() - 12.0, rect.bottom()),
+        );
+        if inner.width() < 16.0 || inner.height() < 10.0 {
+            return;
+        }
+        let value = widget.str_prop("value").unwrap_or("").to_string();
+        let placeholder = widget.str_prop("placeholder").unwrap_or("").to_string();
+        let secure = widget.bool_prop("secure", false);
+        let mut buf = value.clone();
+        let autofocus = widget.bool_prop("autofocus", false);
+        if autofocus && !disabled && !self.state.autofocus_done.contains(&widget.id) {
+            self.state.autofocus_done.insert(widget.id);
+            self.ui.memory_mut(|m| m.request_focus(id));
+        }
+        // Clip to the field so text doesn't spill while scrolling inside it.
+        let old_clip = self.ui.clip_rect();
+        self.ui
+            .set_clip_rect(old_clip.intersect(clip).intersect(rect.shrink(1.0)));
+        let vpad = (((inner.height() - size * 1.45) * 0.5).clamp(0.0, 24.0)).round() as i8;
+        let font = FontId::new(size, font_family("sans", 500.0, false));
+        let hint_font = font.clone();
+        let text_color = if disabled {
+            with_alpha(self.theme.text, 140)
+        } else {
+            self.theme.text
+        };
+        let hint_color = with_alpha(self.theme.muted, 190);
+        let widget_out = self.ui.put(
+            inner,
+            egui::TextEdit::singleline(&mut buf)
+                .id(id)
+                .frame(false)
+                .font(font)
+                .text_color(text_color)
+                .hint_text(RichText::new(placeholder).font(hint_font).color(hint_color))
+                .password(secure)
+                .margin(Margin::symmetric(0, vpad))
+                .desired_width(inner.width())
+                .interactive(!disabled),
+        );
+        self.ui.set_clip_rect(old_clip);
+        if widget_out.changed() && widget.callback("onChange").is_some() {
+            self.call(
+                widget.id,
+                "onChange",
+                &[CallbackArg::Str(buf.clone())],
+                true,
+            );
+        }
+        let enter = self.ui.input(|i| i.key_pressed(Key::Enter));
+        if enter && widget_out.lost_focus() && !disabled && widget.callback("onSubmit").is_some() {
+            self.call(widget.id, "onSubmit", &[CallbackArg::Str(buf)], true);
+            // Single-line fields keep focus after Enter so you can keep
+            // typing without reaching for the mouse again.
+            self.ui.memory_mut(|m| m.request_focus(id));
+        }
+    }
+
+    fn paint_toggle(
+        &mut self,
+        widget: &WidgetNode,
+        ln: &LayoutNode,
+        rect: Rect,
+        clip: Rect,
+        is_switch: bool,
+    ) {
+        let checked = widget.bool_prop("checked", false);
+        let disabled = widget.bool_prop("disabled", false);
+        let id = Id::new(("aui-toggle", widget.id));
+        let sense = if disabled {
+            Sense::hover()
+        } else {
+            Sense::click()
+        };
+        let resp = self.interact(rect, clip, id, sense);
+        let hovered = resp.as_ref().map(|r| r.hovered()).unwrap_or(false);
+        let t = match &resp {
+            Some(r) => self.hover(r, id),
+            None => 0.0,
+        };
+        let p = clip_painter(&self.painter, clip.intersect(rect));
+        let label = widget.str_prop("label").unwrap_or("");
+        let has_label = ln.galley.is_some() && !label.is_empty();
+        let control_h = if is_switch { 24.0 } else { 20.0 };
+        let cy = rect.center().y;
+        if is_switch {
+            let track =
+                Rect::from_min_size(Pos2::new(rect.left(), cy - 12.0), Vec2::new(42.0, 24.0));
+            let off_col = mix(self.theme.surface2, self.theme.border, 0.5);
+            let on_col = self.theme.accent;
+            let track_col = if checked {
+                mix(on_col, Color32::WHITE, 0.08 * t)
+            } else {
+                mix(off_col, self.theme.muted, 0.20 * t)
+            };
+            let track_col = if disabled {
+                with_alpha(track_col, 110)
+            } else {
+                track_col
+            };
+            p.rect_filled(track, CornerRadius::same(12), track_col);
+            let knob_x = track.left() + if checked { 30.0 } else { 12.0 };
+            let knob_fill = if disabled {
+                with_alpha(Color32::WHITE, 190)
+            } else {
+                Color32::from_rgb(0xFB, 0xFC, 0xFA)
+            };
+            p.circle_filled(
+                Pos2::new(knob_x, cy + 1.0),
+                9.0,
+                Color32::from_rgba_unmultiplied(0, 0, 0, 22),
+            );
+            p.circle_filled(Pos2::new(knob_x, cy), 9.0, knob_fill);
+        } else {
+            let b = Rect::from_min_size(Pos2::new(rect.left(), cy - 10.0), Vec2::splat(20.0));
+            let cr = CornerRadius::same(6);
+            if checked {
+                let fill = if disabled {
+                    with_alpha(self.theme.accent, 120)
+                } else {
+                    mix(self.theme.accent, Color32::WHITE, 0.10 * t)
+                };
+                p.rect_filled(b, cr, fill);
+                // check mark
+                let c = Color32::from_rgb(0xFF, 0xFF, 0xFF);
+                let stroke = Stroke::new(2.2_f32, if disabled { with_alpha(c, 180) } else { c });
+                let pts = vec![
+                    Pos2::new(b.left() + 5.0, b.top() + 10.6),
+                    Pos2::new(b.left() + 8.6, b.top() + 14.0),
+                    Pos2::new(b.left() + 15.0, b.top() + 6.4),
+                ];
+                p.add(Shape::line(pts, stroke));
+            } else {
+                let fill = if disabled {
+                    with_alpha(self.theme.surface2, 150)
+                } else {
+                    self.theme.surface
+                };
+                let border = mix(self.theme.border, self.theme.accent, 0.55 * t);
+                p.rect_filled(b, cr, fill);
+                p.rect_stroke(
+                    b,
+                    cr,
+                    Stroke::new(
+                        1.5_f32,
+                        if disabled {
+                            with_alpha(border, 120)
+                        } else {
+                            border
+                        },
+                    ),
+                    StrokeKind::Inside,
+                );
+            }
+        }
+        if has_label {
+            if let Some(g) = &ln.galley {
+                let gs = g.size();
+                let x = rect.left() + if is_switch { 42.0 + 10.0 } else { 20.0 + 10.0 };
+                let y = cy - gs.y * 0.5;
+                let col = if disabled {
+                    with_alpha(self.theme.text, 140)
+                } else {
+                    self.theme.text
+                };
+                let clipped = clip_painter(&p, clip.intersect(rect));
+                clipped.galley_with_override_text_color(Pos2::new(x, y), g.clone(), col);
+            }
+        }
+        if let Some(r) = resp {
+            if hovered && !disabled {
+                self.ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+            }
+            if r.clicked() && !disabled {
+                self.call(widget.id, "onChange", &[CallbackArg::Bool(!checked)], true);
+            }
+        }
+        let _ = control_h;
+    }
+
+    fn paint_spinner(&self, widget: &WidgetNode, rect: Rect, clip: Rect) {
+        let p = clip_painter(&self.painter, clip.intersect(rect));
+        let s = rect.width().min(rect.height()).max(6.0);
+        let center = rect.center();
+        let radius = s * 0.36;
+        let col = widget
+            .color_prop("color")
+            .map(crate::theme::c32)
+            .unwrap_or(self.theme.accent);
+        let track = with_alpha(col, 45);
+        p.circle_stroke(center, radius, Stroke::new((s * 0.10).max(1.6), track));
+        let phase = (self.time * 2.6) as f32 % std::f32::consts::TAU;
+        let steps = 20;
+        let pts: Vec<Pos2> = (0..=steps)
+            .map(|i| {
+                let a = phase + i as f32 / steps as f32 * 4.4;
+                Pos2::new(center.x + radius * a.cos(), center.y + radius * a.sin())
+            })
+            .collect();
+        let fade_col = with_alpha(col, 220);
+        p.add(Shape::line(pts, Stroke::new((s * 0.10).max(1.6), fade_col)));
+        self.ui.ctx().request_repaint();
+    }
+
+    fn paint_progress(&self, widget: &WidgetNode, rect: Rect, clip: Rect) {
+        let p = clip_painter(&self.painter, clip.intersect(rect));
+        let h = rect.height().max(2.0);
+        let r = CornerRadius::same((h * 0.5).round().clamp(1.0, 16.0) as u8);
+        let track_col = if self.theme.dark {
+            with_alpha(Color32::WHITE, 22)
+        } else {
+            with_alpha(self.theme.text, 24)
+        };
+        p.rect_filled(rect, r, track_col);
+        let value = widget.num_prop("value").unwrap_or(0.0).clamp(0.0, 1.0) as f32;
+        if value > 0.0 {
+            let col = widget
+                .color_prop("color")
+                .map(crate::theme::c32)
+                .unwrap_or(self.theme.accent);
+            let fill = Rect::from_min_size(rect.min, Vec2::new((rect.width() * value).max(h), h));
+            p.rect_filled(fill, r, col);
+        }
+    }
+
+    fn paint_badge(&self, widget: &WidgetNode, ln: &LayoutNode, rect: Rect, clip: Rect) {
+        let p = clip_painter(&self.painter, clip.intersect(rect));
+        let bg = widget
+            .color_prop("background")
+            .map(crate::theme::c32)
+            .unwrap_or(self.theme.accent_soft);
+        let fg = widget
+            .color_prop("color")
+            .map(crate::theme::c32)
+            .unwrap_or(self.theme.accent_ink);
+        p.rect_filled(
+            rect,
+            CornerRadius::same(rect.height().round().clamp(0.0, 255.0) as u8),
+            bg,
+        );
+        if let Some(g) = &ln.galley {
+            let gs = g.size();
+            let y = rect.center().y - gs.y * 0.5;
+            p.galley_with_override_text_color(
+                Pos2::new(rect.center().x - gs.x * 0.5, y),
+                g.clone(),
+                fg,
+            );
+        }
+    }
+
+    fn paint_chip(&mut self, widget: &WidgetNode, ln: &LayoutNode, rect: Rect, clip: Rect) {
+        let active = widget.bool_prop("active", false);
+        let has_cb = widget.callback("onTap").is_some();
+        let id = Id::new(("aui-chip", widget.id));
+        let resp = self.interact(
+            rect,
+            clip,
+            id,
+            if has_cb {
+                Sense::click()
+            } else {
+                Sense::hover()
+            },
+        );
+        let hovered = resp.as_ref().map(|r| r.hovered()).unwrap_or(false);
+        let t = match &resp {
+            Some(r) => self.hover(r, id),
+            None => 0.0,
+        };
+        let (bg, fg, border) = if active {
+            (
+                mix(self.theme.accent, Color32::WHITE, 0.08 * t),
+                self.theme.on_accent,
+                None,
+            )
+        } else {
+            let base_bg = if self.theme.dark {
+                mix(self.theme.surface, self.theme.surface2, 0.6)
+            } else {
+                self.theme.surface
+            };
+            (
+                mix(base_bg, self.theme.accent_soft, 0.55 * t),
+                mix(self.theme.text, self.theme.accent_ink, 0.6 * t),
+                Some(mix(self.theme.border, self.theme.accent, 0.5 * t)),
+            )
+        };
+        let p = clip_painter(&self.painter, clip.intersect(rect));
+        let cr = CornerRadius::same(rect.height().round().clamp(0.0, 255.0) as u8);
+        p.rect_filled(rect, cr, bg);
+        if let Some(b) = border {
+            p.rect_stroke(rect, cr, Stroke::new(1.0_f32, b), StrokeKind::Inside);
+        }
+        let icon = widget.str_prop("icon");
+        let icon_size = 15.0;
+        let gap = 6.0;
+        let icon_w = if icon.is_some() { icon_size + gap } else { 0.0 };
+        let text_w = ln.galley.as_ref().map(|g| g.size().x).unwrap_or(0.0);
+        let mut x = rect.center().x - (icon_w + text_w) * 0.5;
+        if let Some(name) = icon {
+            let sq = Rect::from_center_size(
+                Pos2::new(x + icon_size * 0.5, rect.center().y),
+                Vec2::splat(icon_size),
+            );
+            paint_icon(&p, sq, name, fg);
+            x += icon_w;
+        }
+        if let Some(g) = &ln.galley {
+            let gs = g.size();
+            let y = rect.center().y - gs.y * 0.5;
+            p.galley_with_override_text_color(Pos2::new(x, y), g.clone(), fg);
+        }
+        if let Some(r) = resp {
+            if hovered && has_cb {
+                self.ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+            }
+            if r.clicked() && has_cb {
+                self.call(widget.id, "onTap", &[], true);
+            }
+        }
+    }
+}
+
+/// Mask the four corners of `rect` outside a rounded rectangle, painting
+/// each with its own corner color (order: top-left, top-right, bottom-right,
+/// bottom-left). Used to give gradients and page backgrounds crisp rounded
+/// corners without a blur/clip mask.
+pub fn mask_rounded_corners(
+    painter: &egui::Painter,
+    rect: Rect,
+    radius: f32,
+    colors: [Color32; 4],
+) {
+    let r = radius.clamp(0.0, rect.width().min(rect.height()) * 0.5);
+    if r <= 0.5 || rect.width() <= 1.0 || rect.height() <= 1.0 {
+        return;
+    }
+    let corners = [
+        (
+            rect.left_top(),
+            Pos2::new(rect.left() + r, rect.top() + r),
+            std::f32::consts::PI,
+            colors[0],
+        ),
+        (
+            rect.right_top(),
+            Pos2::new(rect.right() - r, rect.top() + r),
+            1.5 * std::f32::consts::PI,
+            colors[1],
+        ),
+        (
+            rect.right_bottom(),
+            Pos2::new(rect.right() - r, rect.bottom() - r),
+            0.0,
+            colors[2],
+        ),
+        (
+            rect.left_bottom(),
+            Pos2::new(rect.left() + r, rect.bottom() - r),
+            0.5 * std::f32::consts::PI,
+            colors[3],
+        ),
+    ];
+    let segs = 7usize;
+    for (corner, center, start_angle, color) in corners {
+        let mut prev = Pos2::new(
+            center.x + r * start_angle.cos(),
+            center.y + r * start_angle.sin(),
+        );
+        for i in 1..=segs {
+            let a = start_angle + (i as f32 / segs as f32) * std::f32::consts::FRAC_PI_2;
+            let next = Pos2::new(center.x + r * a.cos(), center.y + r * a.sin());
+            painter.add(Shape::convex_polygon(
+                vec![corner, prev, next],
+                color,
+                Stroke::NONE,
+            ));
+            prev = next;
+        }
+    }
+}
+
+pub fn mask_rounded_corners_solid(
+    painter: &egui::Painter,
+    rect: Rect,
+    radius: f32,
+    color: Color32,
+) {
+    mask_rounded_corners(painter, rect, radius, [color; 4]);
+}

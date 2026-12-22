@@ -1,0 +1,120 @@
+# AuraUI — language & rendering engine
+
+**AuraUI** is the declarative interface language and rendering engine of the
+Aura browser. It is **not** HTML/CSS: a document is a Flutter-style widget
+tree (`Page`, `Column`, `Row`, `Card`, `Text`, `Button`, `TextField`, …) with
+explicit layout and style properties, dynamic expressions, and optional
+TypeLua logic.
+
+This repository is the standalone **AUI rendering engine**. It is one of three
+component repositories composed by the umbrella project
+[`aura`](https://example.invalid/aura); the other two are `aura-logic`
+(TypeLua logic engine) and `aura-browser` (browser engine). It has no
+dependency on either: any host implements the small [`AuiHost`] trait to
+provide images and receive callbacks/link clicks.
+
+## Crates
+
+| Crate | Role |
+| --- | --- |
+| `crates/aura-aui` (`aura-aui`) | The AuraUI language frontend and shared widget contract: AST, recursive-descent parser, lowering to a TypeLua chunk (`__aui_render` + `__aui_node`), line map, widget schema (`PropValue`, `WidgetNode`, 41 icon names, limits), and `ThemeTokens` palettes (light/dark). |
+| `crates/aura-aui-render` (`aura-aui-render`) | The egui-based rendering engine: constraint layout (Column/Row/Stack/Positioned/Wrap/Scroll/Page/Card/Center/SizedBox/Expanded/Spacer), painting & interaction for every widget, scroll state, text editing bridge, image texture upload, vector icons, bundled fonts, and `ChromeTheme`/`LayoutTheme` colors. |
+
+## Pipeline
+
+```text
+.aui source ──aura_aui::compile──▶ TypeLua chunk + line_map
+                                        │  (host: aura-logic compiles TypeLua → Lua, runs sandbox,
+                                        │   converts the returned tree into WidgetNode)
+                                        ▼
+                               WidgetNode tree (validated)
+                                        │
+              aura_aui_render::layout_page ──▶ LayoutTree
+                                        │
+              aura_aui_render::draw_page(ui, host, theme, cache, state, rect)
+                                        │
+                         AuiHost: lookup_image / image_state /
+                                  invoke_callback / activate_link
+```
+
+- `aura_aui::compile(source)` only parses and lowers the view + script. Type
+  checking and type erasure are performed by the host with the real TypeLua
+  compiler (see `docs/aui-language.md` and the `aura-logic` repository).
+- The host validates the runtime tree against the schema in
+  `aura_aui::widget` (property names, types, ranges, required props, node /
+  depth / text limits) before handing a `WidgetNode` tree to the renderer.
+- Rendering is host-agnostic. A minimal embedder:
+
+```rust
+use aura_aui_render::{build_page_cache, draw_page, AuiHost, ChromeTheme, PageState};
+
+// inside an egui frame, `viewport` is the card rect:
+let cache = build_page_cache(ctx, host, tab_id, epoch, images_version, tree, viewport, &theme);
+if let Some(cache) = &cache {
+    draw_page(ui, host, &theme, cache, &mut page_state, viewport);
+}
+// keyboard scrolling (when no text field has focus):
+aura_aui_render::keyboard_scroll(ui, cache, &mut page_state);
+```
+
+`AuiHost` methods:
+
+```rust
+pub trait AuiHost {
+    fn lookup_image(&mut self, src: &str) -> ImageInfo;      // during layout
+    fn image_state(&mut self, key: &str) -> HostImage;       // during paint
+    fn invoke_callback(&mut self, widget_id: u64, prop: &str, args: &[CallbackArg], gesture: bool) -> bool;
+    fn activate_link(&mut self, href: &str, new_tab: bool) -> bool;
+}
+```
+
+## Language documentation
+
+The full language reference lives in [`docs/aui-language.md`](docs/aui-language.md):
+syntax, values/interpolation/expressions, `If`/`ForEach`, all 29 widgets and
+their property ranges, layout rules, theme tokens, diagnostics and runtime
+validation. `aura-aui` 41 icons are hand-drawn vector strokes on a 24×24 grid
+(`crates/aura-aui-render/src/icons.rs`); no icon fonts or network assets.
+
+## Fonts
+
+Bundled in `assets/fonts/` under the SIL Open Font License 1.1 (license files
+included):
+
+- **Plus Jakarta Sans** — Regular / Medium / SemiBold / Bold / ExtraBold (UI + body text)
+- **Instrument Serif** — Regular / Italic (editorial display headings)
+- Monospace uses egui's bundled *Hack*.
+
+A system CJK font is auto-detected for Chinese/Japanese/Korean fallback
+(`AURA_CJK_FONT=/path/to/font.ttf|ttc` overrides).
+
+## Build & test
+
+```bash
+cargo test            # 24 tests: parser/codegen/schema/widget + layout engine
+cargo check
+```
+
+No cross-repository dependencies are required for this repo. In the umbrella
+project it is checked out at `repos/aui/`.
+
+## Design notes
+
+- **No CSS**: every visual/layout decision is a widget property. Text wraps at
+  the available max width; `width`/`height` accept a number, `"fill"` or
+  `"auto"`.
+- **Constraints layout**: parents pass min/max constraints; `width: fill`,
+  `Expanded`, `Spacer`, `align`, `justify` follow Flutter-like semantics.
+- **Bounded by construction**: the widget model caps nodes (5000), depth (48),
+  children per node (2000) and total text (700 KB); property types and ranges
+  are validated by the host before layout.
+- **Rendering safety**: all painter output is clipped to the page card;
+  scrolling accounts for nested scroll regions (innermost wins); rounded
+  corners of gradient cards are masked with the actual color behind them.
+- **Determinism**: layout only recomputes when the tree, viewport, theme or
+  image version changes; scroll offsets and text-editing focus live in
+  `PageState` and are keyed by stable widget ids.
+
+## License
+
+MIT (see `LICENSE`). Fonts under SIL OFL 1.1 (`assets/fonts/OFL-*.txt`).

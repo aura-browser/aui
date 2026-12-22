@@ -1,0 +1,9 @@
+[package]
+name = "aura-aui-render"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+aura-aui = { workspace = true }
+egui = { workspace = true }
