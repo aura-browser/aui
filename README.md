@@ -84,9 +84,10 @@ The renderer supports two design languages through `UiStyle` — **Material**
 (Material 3: tonal surfaces, pill controls, flat depth) and **Glass**
 (Liquid Glass: translucent rounded panels, smooth mesh gradients, specular
 rims, aurora glows) — combined with four `RegionStyle` palettes/configs:
-**Classic** (sage and paper), **Chinese** (新中式: rice paper, cinnabar seal,
-moon gate, clouds, ink-wash hills), **Japanese** (和モダン: washi, indigo,
-sakura sun, seigaiha waves) and **British** (racing green, parchment, brass,
+**Japanese** (default — 和風 sakura shoujo: blush pink, cream paper, lilac mist,
+rose ink, five-petal blossoms, seigaiha waves, soft sun), **Classic** (sage and
+paper), **Chinese** (新中式: rice paper, cinnabar seal, moon gate, clouds,
+ink-wash hills) and **British** (racing green, parchment, brass,
 whisper tartan, double rules and a crown crest). `ChromeTheme::new_styled`
 and `LayoutTheme::new_styled` carry both axes; `motifs.rs` provides the shared
 surface ornaments.
