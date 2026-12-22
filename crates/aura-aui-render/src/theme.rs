@@ -19,18 +19,25 @@ pub fn hex(s: &str) -> Color32 {
         .unwrap_or(Color32::from_rgb(128, 128, 128))
 }
 
+/// Replace the alpha channel while keeping the *unmultiplied* RGB color.
+/// `Color32` stores premultiplied RGBA, so we must unpremultiply first —
+/// otherwise translucent colors passed through here get darker.
 pub fn with_alpha(c: Color32, a: u8) -> Color32 {
-    Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), a)
+    let [r, g, b, _] = c.to_srgba_unmultiplied();
+    Color32::from_rgba_unmultiplied(r, g, b, a)
 }
 
+/// Blend two colors (including alpha) in unpremultiplied space.
 pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     let t = t.clamp(0.0, 1.0);
+    let a = a.to_srgba_unmultiplied();
+    let b = b.to_srgba_unmultiplied();
     let lerp = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
     Color32::from_rgba_unmultiplied(
-        lerp(a.r(), b.r()),
-        lerp(a.g(), b.g()),
-        lerp(a.b(), b.b()),
-        lerp(a.a(), b.a()),
+        lerp(a[0], b[0]),
+        lerp(a[1], b[1]),
+        lerp(a[2], b[2]),
+        lerp(a[3], b[3]),
     )
 }
 

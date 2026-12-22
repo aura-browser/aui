@@ -285,11 +285,8 @@ pub fn paint_soft_glow(painter: &Painter, center: Pos2, radius: f32, color: Colo
         let falloff = (1.0 - t).powf(1.35);
         let a = (alpha * falloff).clamp(0.0, 255.0) as u8;
         if a > 0 {
-            painter.circle_filled(
-                center,
-                r,
-                Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), a),
-            );
+            let [cr, cg, cb, _] = color.to_srgba_unmultiplied();
+            painter.circle_filled(center, r, Color32::from_rgba_unmultiplied(cr, cg, cb, a));
         }
     }
 }
@@ -321,15 +318,15 @@ pub fn paint_rounded_gradient(
             return;
         }
     }
+    // Interpolate premultiplied arrays directly: mesh vertex colors are
+    // premultiplied, so no extra multiplication is applied to translucent
+    // glass gradients.
     let lerp_color = |a: Color32, b: Color32, t: f32| -> Color32 {
         let t = t.clamp(0.0, 1.0);
-        let f = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
-        Color32::from_rgba_unmultiplied(
-            f(a.r(), b.r()),
-            f(a.g(), b.g()),
-            f(a.b(), b.b()),
-            f(a.a(), b.a()),
-        )
+        let a = a.to_array();
+        let b = b.to_array();
+        let f = |i: usize| (a[i] as f32 + (b[i] as f32 - a[i] as f32) * t).round() as u8;
+        Color32::from_rgba_premultiplied(f(0), f(1), f(2), f(3))
     };
     let mut pts: Vec<Pos2> = Vec::new();
     let seg = 8usize;
