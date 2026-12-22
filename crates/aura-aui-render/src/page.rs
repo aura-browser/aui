@@ -610,7 +610,7 @@ impl<'a> DrawCtx<'a> {
             if self.theme.style == UiStyle::Glass && bg.a() == 255 {
                 // Let the ambient canvas (weather, time-of-day light) show
                 // through the page glass as well as the floating panels.
-                bg = with_alpha(bg, if self.theme.dark { 230 } else { 216 });
+                bg = with_alpha(bg, if self.theme.dark { 198 } else { 182 });
             }
             p.rect_filled(rect, 0.0, bg);
             bg
