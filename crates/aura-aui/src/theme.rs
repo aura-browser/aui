@@ -359,9 +359,9 @@ impl ThemeTokens {
         let white = "#FFFFFF";
         if !dark {
             ThemeTokens {
-                bg: mix_hex(&self.bg, white, 0.24),
-                surface: mix_hex(&self.surface, &self.accent_soft, 0.18),
-                surface2: mix_hex(&self.surface2, &self.accent_soft, 0.36),
+                bg: mix_hex(&self.bg, &self.accent_soft, 0.30),
+                surface: mix_hex(&self.surface, &self.accent_soft, 0.22),
+                surface2: mix_hex(&self.surface2, &self.accent_soft, 0.40),
                 text: self.text.clone(),
                 muted: self.muted.clone(),
                 border: mix_hex(&self.border, white, 0.42),

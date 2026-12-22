@@ -213,12 +213,16 @@ impl ChromeTheme {
                     mix(
                         layout.surface,
                         layout.accent_soft,
-                        if dark { 0.42 } else { 0.50 },
+                        if dark { 0.42 } else { 0.62 },
                     ),
                     if dark { 190 } else { 168 },
                 );
                 let sb_bottom = with_alpha(
-                    mix(layout.surface, layout.sky, if dark { 0.45 } else { 0.50 }),
+                    mix(
+                        layout.surface,
+                        mix(layout.accent_soft, layout.sky, 0.45),
+                        if dark { 0.42 } else { 0.52 },
+                    ),
                     if dark { 176 } else { 148 },
                 );
                 let tab_active = with_alpha(
@@ -235,7 +239,7 @@ impl ChromeTheme {
                     mix(
                         layout.surface,
                         layout.accent_soft,
-                        if dark { 0.28 } else { 0.30 },
+                        if dark { 0.28 } else { 0.38 },
                     ),
                     if dark { 192 } else { 196 },
                 );
