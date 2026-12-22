@@ -217,12 +217,32 @@ pub fn font_family(family: &str, weight: f32, italic: bool) -> FontFamily {
 /// other regions use Instrument Serif for `serif` and Plus Jakarta Sans for
 /// sans text.
 pub fn font_family_for(
-    _style: aura_aui::theme::UiStyle,
+    style: aura_aui::theme::UiStyle,
     region: aura_aui::theme::RegionStyle,
     family: &str,
     weight: f32,
     italic: bool,
 ) -> FontFamily {
+    if style == aura_aui::theme::UiStyle::Vintage {
+        match family {
+            "serif" => {
+                let name = if italic {
+                    SERIF_VINTAGE_ITALIC
+                } else if weight >= 700.0 {
+                    SERIF_VINTAGE_BOLD
+                } else {
+                    SERIF_VINTAGE
+                };
+                return FontFamily::Name(name.into());
+            }
+            "caps" => {
+                let name = if weight >= 700.0 { CAPS_BOLD } else { CAPS };
+                return FontFamily::Name(name.into());
+            }
+            "mono" => return FontFamily::Name(MONO.into()),
+            _ => {}
+        }
+    }
     match family {
         "serif" => {
             let name = match region {
@@ -245,6 +265,7 @@ pub fn font_family_for(
             };
             FontFamily::Name(name.into())
         }
+        "caps" => FontFamily::Name(SERIF.into()),
         "mono" => FontFamily::Name(MONO.into()),
         _ => {
             let name = if weight >= 750.0 {
@@ -1260,6 +1281,7 @@ fn layout_button(env: &mut LayoutEnv, node: &WidgetNode, c: Constraints) -> Layo
     };
     let label = node.str_prop("label").unwrap_or("");
     let has_icon = node.str_prop("icon").is_some();
+    let vintage = env.theme.style == aura_aui::theme::UiStyle::Vintage;
     let galley = if label.is_empty() {
         None
     } else {
@@ -1268,14 +1290,20 @@ fn layout_button(env: &mut LayoutEnv, node: &WidgetNode, c: Constraints) -> Layo
             label,
             FontId::new(
                 font_size,
-                font_family_for(env.theme.style, env.theme.region, "sans", 600.0, false),
+                font_family_for(
+                    env.theme.style,
+                    env.theme.region,
+                    if vintage { "caps" } else { "sans" },
+                    600.0,
+                    false,
+                ),
             ),
             env.theme.on_accent,
             f32::INFINITY,
             1,
             Align::LEFT,
             Some(font_size * 1.3),
-            0.0,
+            if vintage { 0.35 } else { 0.0 },
         ))
     };
     let label_w = galley.as_ref().map(|g| g.size().x).unwrap_or(0.0);
@@ -1421,19 +1449,26 @@ fn layout_pill(
         PillKind::Chip => (13.0, 12.0, 32.0, 15.0, 6.0),
     };
     let text = node.str_prop("text").unwrap_or("");
+    let vintage = env.theme.style == aura_aui::theme::UiStyle::Vintage;
     let galley = make_galley(
         env,
         text,
         FontId::new(
             font_size,
-            font_family_for(env.theme.style, env.theme.region, "sans", 600.0, false),
+            font_family_for(
+                env.theme.style,
+                env.theme.region,
+                if vintage { "caps" } else { "sans" },
+                600.0,
+                false,
+            ),
         ),
         env.theme.accent_ink,
         f32::INFINITY,
         1,
         Align::LEFT,
         Some(font_size * 1.3),
-        0.0,
+        if vintage { 0.45 } else { 0.0 },
     );
     let tw = galley.size().x;
     let th = galley.size().y;

@@ -5,7 +5,10 @@
 use crate::host::{AuiHost, HostImage};
 use crate::icons::paint_icon;
 use crate::layout::{font_family_for, LayoutNode, LayoutTree};
-use crate::motifs::{paint_glass_rim, paint_rounded_gradient, paint_soft_glow, paint_watermark};
+use crate::motifs::{
+    paint_archive_frame, paint_glass_rim, paint_paper_grain, paint_rounded_gradient,
+    paint_soft_glow, paint_watermark,
+};
 use crate::theme::{mix, with_alpha, ChromeTheme};
 use aura_aui::theme::{RegionStyle, UiStyle};
 use aura_aui::widget::{CallbackArg, WidgetNode};
@@ -455,11 +458,44 @@ impl<'a> DrawCtx<'a> {
             "Divider" => {
                 if visible {
                     let p = clip_painter(&self.painter, clip.intersect(rect));
-                    let col = widget
-                        .color_prop("color")
-                        .map(crate::theme::c32)
-                        .unwrap_or(with_alpha(self.theme.border, 220));
-                    p.rect_filled(rect, 0.0, col);
+                    if self.theme.is_vintage()
+                        && widget.color_prop("color").is_none()
+                        && rect.width() > 48.0
+                    {
+                        // A quiet brass hairlines broken by a tiny diamond.
+                        let cy = rect.center().y;
+                        let cx = rect.center().x;
+                        let col = with_alpha(
+                            mix(self.theme.warm, self.theme.border, 0.35),
+                            if self.theme.dark { 200 } else { 190 },
+                        );
+                        let gap = 7.0_f32;
+                        p.line_segment(
+                            [Pos2::new(rect.left(), cy), Pos2::new(cx - gap, cy)],
+                            Stroke::new(1.0_f32, col),
+                        );
+                        p.line_segment(
+                            [Pos2::new(cx + gap, cy), Pos2::new(rect.right(), cy)],
+                            Stroke::new(1.0_f32, col),
+                        );
+                        let d = 3.0_f32.max(rect.height() * 0.5 + 1.5);
+                        p.add(Shape::convex_polygon(
+                            vec![
+                                Pos2::new(cx, cy - d),
+                                Pos2::new(cx + d, cy),
+                                Pos2::new(cx, cy + d),
+                                Pos2::new(cx - d, cy),
+                            ],
+                            with_alpha(self.theme.warm, if self.theme.dark { 210 } else { 190 }),
+                            Stroke::NONE,
+                        ));
+                    } else {
+                        let col = widget
+                            .color_prop("color")
+                            .map(crate::theme::c32)
+                            .unwrap_or(with_alpha(self.theme.border, 220));
+                        p.rect_filled(rect, 0.0, col);
+                    }
                 }
             }
             "Icon" => {
@@ -605,6 +641,11 @@ impl<'a> DrawCtx<'a> {
         }
         let p = clip_painter(&self.painter, clip.intersect(rect));
         let (bar_w, x, alpha) = match self.theme.style {
+            UiStyle::Vintage => (
+                4.0,
+                rect.right() - 8.0,
+                if self.theme.dark { 120 } else { 92 },
+            ),
             UiStyle::Material => (
                 6.0,
                 rect.right() - 10.0,
@@ -622,14 +663,14 @@ impl<'a> DrawCtx<'a> {
         let thumb_h = (view_h / content_h * track_h).clamp(26.0, track_h);
         let max_scroll = (content_h - view_h).max(1.0);
         let y = top + (off / max_scroll).clamp(0.0, 1.0) * (track_h - thumb_h);
-        let color = if self.theme.style == UiStyle::Glass {
-            with_alpha(mix(self.theme.text, self.theme.accent, 0.35), alpha)
-        } else {
-            with_alpha(self.theme.text, alpha)
+        let color = match self.theme.style {
+            UiStyle::Vintage => with_alpha(mix(self.theme.warm, self.theme.text, 0.35), alpha),
+            UiStyle::Glass => with_alpha(mix(self.theme.text, self.theme.accent, 0.35), alpha),
+            UiStyle::Material => with_alpha(self.theme.text, alpha),
         };
         p.rect_filled(
             Rect::from_min_size(Pos2::new(x, y), Vec2::new(bar_w, thumb_h)),
-            CornerRadius::same(3),
+            CornerRadius::same(if self.theme.is_vintage() { 2 } else { 3 }),
             color,
         );
     }
@@ -692,6 +733,63 @@ impl<'a> DrawCtx<'a> {
                         if dark { 52.0 } else { 34.0 },
                     );
                 }
+                UiStyle::Vintage => {
+                    // Warm letterpress wash, soft edge vignette, paper fibre
+                    // and a faint sepia vignette over the whole folio.
+                    let top_h = (rect.height() * 0.50).clamp(90.0, 520.0);
+                    let top = Rect::from_min_size(rect.min, Vec2::new(rect.width(), top_h));
+                    paint_linear_gradient(
+                        &p,
+                        top,
+                        &[
+                            with_alpha(
+                                mix(
+                                    self.theme.surface,
+                                    Color32::WHITE,
+                                    if dark { 0.02 } else { 0.16 },
+                                ),
+                                if dark { 36 } else { 80 },
+                            ),
+                            with_alpha(self.theme.surface, 0),
+                        ],
+                        true,
+                    );
+                    let bot_h = (rect.height() * 0.36).clamp(80.0, 360.0);
+                    let bot =
+                        Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - bot_h), rect.max);
+                    paint_linear_gradient(
+                        &p,
+                        bot,
+                        &[
+                            with_alpha(self.theme.warm, 0),
+                            with_alpha(self.theme.warm, if dark { 18 } else { 30 }),
+                        ],
+                        true,
+                    );
+                    paint_soft_glow(
+                        &p,
+                        Pos2::new(rect.right() - 24.0, rect.top() + 26.0),
+                        250.0,
+                        self.theme.warm,
+                        if dark { 30.0 } else { 24.0 },
+                    );
+                    paint_paper_grain(&p, rect, dark, if dark { 0.75 } else { 1.0 });
+                    // A hairline sepia rule just inside the page edge, as on
+                    // an archival folio. Hollow corner cut-outs are added by
+                    // the shell card frame.
+                    if rect.width() > 96.0 && rect.height() > 96.0 {
+                        let edge = with_alpha(
+                            mix(self.theme.warm, self.theme.border, 0.5),
+                            if dark { 64 } else { 82 },
+                        );
+                        p.rect_stroke(
+                            rect.shrink(9.0),
+                            CornerRadius::same(2),
+                            Stroke::new(0.9_f32, edge),
+                            StrokeKind::Inside,
+                        );
+                    }
+                }
                 UiStyle::Material => {
                     // Material keeps the page as clean tonal paper; regional
                     // motifs and content provide the character (no large
@@ -738,6 +836,8 @@ impl<'a> DrawCtx<'a> {
         let wants_shadow = shadow != "none" && rect.width() > 4.0 && rect.height() > 4.0;
         if wants_shadow {
             let strength = match (self.theme.style, shadow) {
+                (UiStyle::Vintage, "strong") => 0.95,
+                (UiStyle::Vintage, _) => 0.52,
                 (UiStyle::Material, "strong") => 0.55,
                 (UiStyle::Material, _) => 0.26,
                 (UiStyle::Glass, "strong") => 2.1,
@@ -787,15 +887,44 @@ impl<'a> DrawCtx<'a> {
                     bg.a(),
                 );
                 paint_rounded_gradient(&p, rect, radius, top, bottom);
+            } else if self.theme.is_vintage() && rect.height() > 12.0 && rect.width() > 12.0 {
+                // Aged paper: a gentle top light and warm foot, never flat.
+                let top = with_alpha(
+                    mix(
+                        bg,
+                        Color32::WHITE,
+                        if self.theme.dark { 0.035 } else { 0.11 },
+                    ),
+                    bg.a(),
+                );
+                let bottom = with_alpha(
+                    mix(
+                        bg,
+                        self.theme.warm,
+                        if self.theme.dark { 0.055 } else { 0.05 },
+                    ),
+                    bg.a(),
+                );
+                paint_rounded_gradient(&p, rect, radius, top, bottom);
             } else {
                 p.rect_filled(rect, cr, bg);
             }
+        }
+        if self.theme.is_vintage() && rect.width() * rect.height() > 16_000.0 {
+            paint_paper_grain(
+                &p,
+                rect.shrink(2.5),
+                self.theme.dark,
+                if self.theme.dark { 0.62 } else { 0.78 },
+            );
         }
         if let Some(border) = widget.color_prop("border") {
             let bw = widget.num_prop("borderWidth").unwrap_or(1.0) as f32;
             let bcol = crate::theme::c32(border);
             let bcol = if self.theme.style == UiStyle::Glass {
                 mix(bcol, self.theme.highlight, 0.28)
+            } else if self.theme.is_vintage() {
+                mix(bcol, self.theme.text, 0.12)
             } else {
                 bcol
             };
@@ -832,6 +961,15 @@ impl<'a> DrawCtx<'a> {
         }
         if self.theme.style == UiStyle::Glass && rect.width() > 16.0 && rect.height() > 16.0 {
             paint_glass_rim(&p, rect, radius, self.theme, 0.85);
+        }
+        if self.theme.is_vintage() && rect.width() > 36.0 && rect.height() > 30.0 {
+            paint_archive_frame(
+                &p,
+                rect,
+                radius,
+                self.theme,
+                if self.theme.dark { 0.9 } else { 0.95 },
+            );
         }
     }
 
@@ -885,22 +1023,58 @@ impl<'a> DrawCtx<'a> {
     }
 
     fn paint_code(&self, widget: &WidgetNode, ln: &LayoutNode, rect: Rect, clip: Rect) {
-        let radius = widget.num_prop("radius").unwrap_or(12.0) as f32;
+        let vintage = self.theme.is_vintage();
+        let radius = if vintage {
+            3.0
+        } else {
+            widget.num_prop("radius").unwrap_or(12.0) as f32
+        };
         let bg = widget
             .color_prop("background")
             .map(crate::theme::c32)
             .unwrap_or(self.theme.layout.code_bg);
         let p = clip_painter(&self.painter, clip.intersect(rect));
-        p.rect_filled(rect, CornerRadius::same(radius.round() as u8), bg);
-        p.rect_stroke(
-            rect,
-            CornerRadius::same(radius.round() as u8),
-            Stroke::new(
-                1.0_f32,
-                with_alpha(Color32::WHITE, if self.theme.dark { 14 } else { 18 }),
-            ),
-            StrokeKind::Inside,
-        );
+        let cr = CornerRadius::same(radius.round().clamp(0.0, 255.0) as u8);
+        p.rect_filled(rect, cr, bg);
+        if vintage {
+            // An archival ink-block with a brass hairline and subtle depth.
+            p.rect_stroke(
+                rect,
+                cr,
+                Stroke::new(
+                    1.0_f32,
+                    with_alpha(self.theme.warm, if self.theme.dark { 130 } else { 118 }),
+                ),
+                StrokeKind::Inside,
+            );
+            if rect.width() > 80.0 && rect.height() > 44.0 {
+                p.rect_stroke(
+                    rect.shrink(3.0),
+                    CornerRadius::same((radius - 1.0).max(0.0) as u8),
+                    Stroke::new(0.8_f32, with_alpha(self.theme.warm, 46)),
+                    StrokeKind::Inside,
+                );
+                // A short vermilion bookmark tab at the upper-left edge.
+                p.rect_filled(
+                    Rect::from_min_size(
+                        Pos2::new(rect.left() + 14.0, rect.top()),
+                        Vec2::new(24.0, 2.0),
+                    ),
+                    CornerRadius::same(1),
+                    with_alpha(self.theme.accent, 210),
+                );
+            }
+        } else {
+            p.rect_stroke(
+                rect,
+                cr,
+                Stroke::new(
+                    1.0_f32,
+                    with_alpha(Color32::WHITE, if self.theme.dark { 14 } else { 18 }),
+                ),
+                StrokeKind::Inside,
+            );
+        }
         if let Some(g) = &ln.galley {
             let pad = widget.num_prop("padding").unwrap_or(16.0) as f32;
             let inner_clip = clip.intersect(rect);
@@ -1155,10 +1329,14 @@ impl<'a> DrawCtx<'a> {
         let (bg, fg, border) = self.hovered_variant_colors(variant, t, pressed, disabled, false);
         let p = clip_painter(&self.painter, clip.intersect(rect));
         let size = widget.str_prop("size").unwrap_or("md");
-        // Both Material 3 and Liquid Glass use generous pill buttons; the
-        // material treatment (flat tonal vs glossy translucent) does the
-        // talking instead of the silhouette.
-        let radius = (rect.height() * 0.5).clamp(10.0, 28.0);
+        let vintage = self.theme.is_vintage();
+        // Vintage archive buttons are letterpress-cut rectangles; Material
+        // and Glass keep their generous pill silhouettes.
+        let radius = if vintage {
+            3.0
+        } else {
+            (rect.height() * 0.5).clamp(10.0, 28.0)
+        };
         let cr = CornerRadius::same(radius.round() as u8);
         let filled = variant == "primary" || variant == "danger";
         if !disabled && self.theme.style == UiStyle::Glass && filled {
@@ -1167,6 +1345,15 @@ impl<'a> DrawCtx<'a> {
                 rect,
                 radius,
                 if self.theme.dark { 1.2 } else { 0.75 },
+                self.theme.dark,
+            );
+        }
+        if vintage && !disabled && bg.a() > 0 {
+            paint_soft_shadow(
+                &p,
+                rect,
+                radius,
+                if self.theme.dark { 0.72 } else { 0.55 },
                 self.theme.dark,
             );
         }
@@ -1191,16 +1378,77 @@ impl<'a> DrawCtx<'a> {
                     fill.a(),
                 );
                 paint_rounded_gradient(&p, rect, radius, top, fill);
+            } else if vintage {
+                let top = with_alpha(
+                    mix(
+                        fill,
+                        Color32::WHITE,
+                        if self.theme.dark { 0.06 } else { 0.10 },
+                    ),
+                    fill.a(),
+                );
+                let bottom = with_alpha(
+                    mix(
+                        fill,
+                        self.theme.text,
+                        if self.theme.dark { 0.06 } else { 0.035 },
+                    ),
+                    fill.a(),
+                );
+                paint_rounded_gradient(&p, rect, radius, top, bottom);
             } else {
                 p.rect_filled(rect, cr, fill);
             }
         }
         if let Some(b) = border {
-            p.rect_stroke(rect, cr, Stroke::new(1.0_f32, b), StrokeKind::Inside);
+            p.rect_stroke(
+                rect,
+                cr,
+                Stroke::new(if vintage { 1.15_f32 } else { 1.0_f32 }, b),
+                StrokeKind::Inside,
+            );
+        }
+        if vintage {
+            // Engraved inner rule on solid primary/danger buttons and a
+            // fine top highlight / bottom shadow for a letterpress edge.
+            if filled && bg.a() > 0 {
+                p.rect_stroke(
+                    rect.shrink(3.0),
+                    CornerRadius::same(1),
+                    Stroke::new(0.85_f32, with_alpha(fg, 66)),
+                    StrokeKind::Inside,
+                );
+                p.line_segment(
+                    [
+                        Pos2::new(rect.left() + 4.0, rect.top() + 1.2),
+                        Pos2::new(rect.right() - 4.0, rect.top() + 1.2),
+                    ],
+                    Stroke::new(
+                        1.0_f32,
+                        with_alpha(Color32::WHITE, if self.theme.dark { 34 } else { 58 }),
+                    ),
+                );
+            }
+            if bg.a() > 0 || border.is_some() {
+                p.line_segment(
+                    [
+                        Pos2::new(rect.left() + 3.0, rect.bottom() - 1.0),
+                        Pos2::new(rect.right() - 3.0, rect.bottom() - 1.0),
+                    ],
+                    Stroke::new(
+                        1.0_f32,
+                        with_alpha(
+                            Color32::from_rgb(0, 0, 0),
+                            if self.theme.dark { 42 } else { 22 },
+                        ),
+                    ),
+                );
+            }
         }
         if !disabled && self.theme.style == UiStyle::Glass && (bg.a() > 0 || border.is_some()) {
             paint_glass_rim(&p, rect, radius, self.theme, 0.9);
         }
+        let press_dy = if pressed && !disabled { 1.0 } else { 0.0 };
         let (icon_size, font_size, gap) = match size {
             "sm" => (16.0, 13.0, 6.0),
             "lg" => (20.0, 16.0, 9.0),
@@ -1219,7 +1467,7 @@ impl<'a> DrawCtx<'a> {
         let mut x = rect.center().x - content_w * 0.5;
         if let Some(name) = icon {
             let sq = Rect::from_center_size(
-                Pos2::new(x + icon_size * 0.5, rect.center().y),
+                Pos2::new(x + icon_size * 0.5, rect.center().y + press_dy),
                 Vec2::splat(icon_size),
             );
             paint_icon(&p, sq, name, fg);
@@ -1227,7 +1475,7 @@ impl<'a> DrawCtx<'a> {
         }
         if let Some(galley) = g {
             let gs = galley.size();
-            let y = rect.center().y - gs.y * 0.5;
+            let y = rect.center().y - gs.y * 0.5 + press_dy;
             p.galley_with_override_text_color(Pos2::new(x, y), galley.clone(), fg);
         }
         if let Some(r) = resp {
@@ -1264,21 +1512,52 @@ impl<'a> DrawCtx<'a> {
         let (bg, fg, border) = self.hovered_variant_colors(variant, t, pressed, disabled, selected);
         let p = clip_painter(&self.painter, clip.intersect(rect));
         let radius = match self.theme.style {
+            UiStyle::Vintage => 4.0,
             UiStyle::Material | UiStyle::Glass => {
                 (rect.width().min(rect.height()) * 0.5).clamp(8.0, 28.0)
             }
         };
         let cr = CornerRadius::same(radius.round() as u8);
+        let vintage = self.theme.is_vintage();
         if bg.a() > 0 {
             let fill = if self.theme.style == UiStyle::Glass && bg.a() == 255 {
                 with_alpha(bg, 225)
             } else {
                 bg
             };
-            p.rect_filled(rect, cr, fill);
+            if vintage {
+                paint_rounded_gradient(
+                    &p,
+                    rect,
+                    radius,
+                    with_alpha(
+                        mix(
+                            fill,
+                            Color32::WHITE,
+                            if self.theme.dark { 0.05 } else { 0.09 },
+                        ),
+                        fill.a(),
+                    ),
+                    fill,
+                );
+            } else {
+                p.rect_filled(rect, cr, fill);
+            }
         }
         if let Some(b) = border {
-            p.rect_stroke(rect, cr, Stroke::new(1.0_f32, b), StrokeKind::Inside);
+            p.rect_stroke(
+                rect,
+                cr,
+                Stroke::new(if vintage { 1.1_f32 } else { 1.0_f32 }, b),
+                StrokeKind::Inside,
+            );
+        } else if vintage && bg.a() > 0 {
+            p.rect_stroke(
+                rect,
+                cr,
+                Stroke::new(1.0_f32, with_alpha(self.theme.warm, 86)),
+                StrokeKind::Inside,
+            );
         }
         if self.theme.style == UiStyle::Glass && (bg.a() > 0 || selected) {
             paint_glass_rim(&p, rect, radius, self.theme, 0.85);
@@ -1308,8 +1587,11 @@ impl<'a> DrawCtx<'a> {
         let focused = self.ui.memory(|m| m.has_focus(id));
         let pointer_in = self.pointer.map(|p| rect.contains(p)).unwrap_or(false);
         let size = widget.num_prop("size").unwrap_or(15.0).clamp(11.0, 36.0) as f32;
+        let vintage = self.theme.is_vintage();
         let glass = self.theme.style == UiStyle::Glass;
-        let radius = if glass {
+        let radius = if vintage {
+            3.5
+        } else if glass {
             (rect.height() * 0.5).clamp(10.0, 20.0)
         } else {
             12.0_f32.min(rect.height() * 0.35)
@@ -1317,6 +1599,8 @@ impl<'a> DrawCtx<'a> {
         let cr = CornerRadius::same(radius.round() as u8);
         let bg = if disabled {
             with_alpha(self.theme.surface2, 190)
+        } else if vintage {
+            mix(self.theme.surface, self.theme.bg, 0.42)
         } else if glass {
             with_alpha(
                 if self.theme.dark {
@@ -1338,10 +1622,21 @@ impl<'a> DrawCtx<'a> {
             mix(self.theme.border, self.theme.accent, 0.45)
         } else if glass {
             with_alpha(self.theme.highlight, 150)
+        } else if vintage {
+            mix(self.theme.border, self.theme.text, 0.22)
         } else {
             with_alpha(self.theme.border, 190)
         };
         let p = clip_painter(&self.painter, clip.intersect(rect));
+        if vintage && focused && !disabled {
+            // A restrained letterpress focus ring.
+            p.rect_stroke(
+                rect.expand(2.4),
+                CornerRadius::same((radius + 2.0).round() as u8),
+                Stroke::new(1.0_f32, with_alpha(self.theme.accent, 90)),
+                StrokeKind::Inside,
+            );
+        }
         if glass && focused && !disabled {
             // Soft focus halo rather than a hard outline.
             for (grow, alpha) in [(5.0_f32, 26.0_f32), (2.5, 46.0)] {
@@ -1363,15 +1658,53 @@ impl<'a> DrawCtx<'a> {
                 bg.a(),
             );
             paint_rounded_gradient(&p, rect, radius, top, bg);
+        } else if vintage {
+            paint_rounded_gradient(
+                &p,
+                rect,
+                radius,
+                mix(
+                    bg,
+                    self.theme.text,
+                    if self.theme.dark { 0.04 } else { 0.025 },
+                ),
+                bg,
+            );
         } else {
             p.rect_filled(rect, cr, bg);
         }
         p.rect_stroke(
             rect,
             cr,
-            Stroke::new(if focused { 1.8_f32 } else { 1.0_f32 }, border_col),
+            Stroke::new(
+                if focused {
+                    if vintage {
+                        1.6_f32
+                    } else {
+                        1.8_f32
+                    }
+                } else if vintage {
+                    1.1_f32
+                } else {
+                    1.0_f32
+                },
+                border_col,
+            ),
             StrokeKind::Inside,
         );
+        if vintage {
+            // Inner paper edge: one dark inset line at the top.
+            p.line_segment(
+                [
+                    Pos2::new(rect.left() + 4.0, rect.top() + 1.6),
+                    Pos2::new(rect.right() - 4.0, rect.top() + 1.6),
+                ],
+                Stroke::new(
+                    1.0_f32,
+                    with_alpha(self.theme.text, if self.theme.dark { 32 } else { 20 }),
+                ),
+            );
+        }
         if glass && rect.height() > 16.0 {
             paint_glass_rim(
                 &p,
@@ -1421,8 +1754,14 @@ impl<'a> DrawCtx<'a> {
             .set_clip_rect(old_clip.intersect(clip).intersect(rect.shrink(1.0)));
         let vpad = (((inner.height() - size * 1.45) * 0.5).clamp(0.0, 24.0)).round() as i8;
         let font = FontId::new(
-            size,
-            font_family_for(self.theme.style, self.theme.region, "sans", 500.0, false),
+            if vintage { size + 1.2 } else { size },
+            font_family_for(
+                self.theme.style,
+                self.theme.region,
+                if vintage { "serif" } else { "sans" },
+                if vintage { 600.0 } else { 500.0 },
+                false,
+            ),
         );
         let hint_font = font.clone();
         let text_color = if disabled {
@@ -1490,6 +1829,172 @@ impl<'a> DrawCtx<'a> {
         let control_h = if is_switch { 24.0 } else { 20.0 };
         let cy = rect.center().y;
         let glass = self.theme.style == UiStyle::Glass;
+        if self.theme.is_vintage() {
+            // Antique instrument switches and letterpress check boxes.
+            let dark = self.theme.dark;
+            let ink = self.theme.text;
+            let interactive_t = if disabled { 0.0 } else { t };
+            if is_switch {
+                let track =
+                    Rect::from_min_size(Pos2::new(rect.left(), cy - 11.0), Vec2::new(42.0, 22.0));
+                let tr = CornerRadius::same(4);
+                let (fill, stroke) = if checked {
+                    (
+                        mix(self.theme.accent, Color32::WHITE, 0.06 * interactive_t),
+                        with_alpha(self.theme.warm, if disabled { 80 } else { 190 }),
+                    )
+                } else {
+                    (
+                        mix(
+                            self.theme.surface2,
+                            self.theme.bg,
+                            if dark { 0.25 } else { 0.4 },
+                        ),
+                        mix(
+                            with_alpha(self.theme.border, 210),
+                            self.theme.accent,
+                            0.45 * interactive_t,
+                        ),
+                    )
+                };
+                let fill = if disabled {
+                    with_alpha(fill, 120)
+                } else {
+                    fill
+                };
+                p.rect_filled(track, tr, fill);
+                p.rect_stroke(track, tr, Stroke::new(1.15_f32, stroke), StrokeKind::Inside);
+                if checked {
+                    p.rect_stroke(
+                        track.shrink(2.8),
+                        CornerRadius::same(2),
+                        Stroke::new(0.8_f32, with_alpha(self.theme.on_accent, 70)),
+                        StrokeKind::Inside,
+                    );
+                }
+                let kx = track.left() + if checked { 29.5 } else { 12.5 };
+                let knob = Rect::from_center_size(Pos2::new(kx, cy), Vec2::splat(15.0));
+                let knob_fill = if disabled {
+                    with_alpha(self.theme.surface2, 170)
+                } else if dark {
+                    Color32::from_rgb(0xEC, 0xDF, 0xC5)
+                } else {
+                    mix(self.theme.surface, Color32::WHITE, 0.22)
+                };
+                p.rect_filled(
+                    knob.translate(Vec2::new(0.0, 1.2)),
+                    CornerRadius::same(3),
+                    with_alpha(Color32::BLACK, if dark { 60 } else { 34 }),
+                );
+                p.rect_filled(knob, CornerRadius::same(3), knob_fill);
+                p.rect_stroke(
+                    knob,
+                    CornerRadius::same(3),
+                    Stroke::new(1.0_f32, with_alpha(ink, if dark { 110 } else { 86 })),
+                    StrokeKind::Inside,
+                );
+                if checked && !disabled {
+                    p.circle_filled(knob.center(), 2.0, self.theme.accent);
+                }
+            } else {
+                let b = Rect::from_min_size(Pos2::new(rect.left(), cy - 10.0), Vec2::splat(20.0));
+                let br = CornerRadius::same(3);
+                if checked {
+                    let fill = if disabled {
+                        with_alpha(self.theme.accent, 110)
+                    } else {
+                        mix(self.theme.accent, Color32::WHITE, 0.07 * interactive_t)
+                    };
+                    p.rect_filled(b, br, fill);
+                    p.rect_stroke(
+                        b,
+                        br,
+                        Stroke::new(
+                            1.0_f32,
+                            with_alpha(self.theme.warm, if disabled { 70 } else { 190 }),
+                        ),
+                        StrokeKind::Inside,
+                    );
+                    p.rect_stroke(
+                        b.shrink(2.6),
+                        CornerRadius::same(1),
+                        Stroke::new(0.75_f32, with_alpha(self.theme.on_accent, 70)),
+                        StrokeKind::Inside,
+                    );
+                    let c = with_alpha(self.theme.on_accent, if disabled { 170 } else { 255 });
+                    let pts = vec![
+                        Pos2::new(b.left() + 5.0, b.top() + 10.4),
+                        Pos2::new(b.left() + 8.6, b.top() + 14.0),
+                        Pos2::new(b.left() + 15.2, b.top() + 6.2),
+                    ];
+                    p.add(Shape::line(pts, Stroke::new(2.0_f32, c)));
+                } else {
+                    let fill = if disabled {
+                        with_alpha(self.theme.surface2, 150)
+                    } else {
+                        mix(
+                            self.theme.surface,
+                            self.theme.bg,
+                            if dark { 0.25 } else { 0.35 },
+                        )
+                    };
+                    let border = mix(
+                        if dark {
+                            self.theme.border
+                        } else {
+                            mix(self.theme.border, ink, 0.35)
+                        },
+                        self.theme.accent,
+                        0.55 * interactive_t,
+                    );
+                    p.rect_filled(b, br, fill);
+                    p.rect_stroke(
+                        b,
+                        br,
+                        Stroke::new(
+                            1.4_f32,
+                            if disabled {
+                                with_alpha(border, 110)
+                            } else {
+                                border
+                            },
+                        ),
+                        StrokeKind::Inside,
+                    );
+                    p.line_segment(
+                        [
+                            Pos2::new(b.left() + 3.0, b.top() + 1.8),
+                            Pos2::new(b.right() - 3.0, b.top() + 1.8),
+                        ],
+                        Stroke::new(1.0_f32, with_alpha(self.theme.surface, 90)),
+                    );
+                }
+            }
+            if has_label {
+                if let Some(g) = &ln.galley {
+                    let gs = g.size();
+                    let x = rect.left() + if is_switch { 42.0 + 10.0 } else { 20.0 + 10.0 };
+                    let y = cy - gs.y * 0.5;
+                    let col = if disabled {
+                        with_alpha(self.theme.text, 140)
+                    } else {
+                        self.theme.text
+                    };
+                    let clipped = clip_painter(&p, clip.intersect(rect));
+                    clipped.galley_with_override_text_color(Pos2::new(x, y), g.clone(), col);
+                }
+            }
+            if let Some(r) = resp {
+                if hovered && !disabled {
+                    self.ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                }
+                if r.clicked() && !disabled {
+                    self.call(widget.id, "onChange", &[CallbackArg::Bool(!checked)], true);
+                }
+            }
+            let _ = control_h;
+            return;
+        }
         if is_switch {
             let track =
                 Rect::from_min_size(Pos2::new(rect.left(), cy - 12.0), Vec2::new(42.0, 24.0));
@@ -1671,6 +2176,84 @@ impl<'a> DrawCtx<'a> {
     fn paint_progress(&self, widget: &WidgetNode, rect: Rect, clip: Rect) {
         let p = clip_painter(&self.painter, clip.intersect(rect));
         let h = rect.height().max(2.0);
+        if self.theme.is_vintage() {
+            // A brass-rimmed measuring gauge: hatched track, engraved ticks
+            // and a warm wax fill.
+            let r = CornerRadius::same((h * 0.22).round().clamp(1.0, 3.0) as u8);
+            let track_col = if self.theme.dark {
+                mix(self.theme.surface2, self.theme.bg, 0.35)
+            } else {
+                mix(self.theme.surface2, self.theme.bg, 0.30)
+            };
+            p.rect_filled(rect, r, track_col);
+            // Engraved scale ticks across the empty track.
+            if rect.width() > 90.0 && h >= 4.0 {
+                let ticks = 24;
+                for k in 1..ticks {
+                    let x = rect.left() + rect.width() * k as f32 / ticks as f32;
+                    p.line_segment(
+                        [
+                            Pos2::new(x, rect.top() + 1.5),
+                            Pos2::new(x, rect.bottom() - 1.5),
+                        ],
+                        Stroke::new(
+                            0.7_f32,
+                            with_alpha(self.theme.text, if self.theme.dark { 24 } else { 20 }),
+                        ),
+                    );
+                }
+            }
+            p.rect_stroke(
+                rect,
+                r,
+                Stroke::new(
+                    1.0_f32,
+                    with_alpha(
+                        mix(self.theme.warm, self.theme.text, 0.35),
+                        if self.theme.dark { 150 } else { 135 },
+                    ),
+                ),
+                StrokeKind::Inside,
+            );
+            let value = widget.num_prop("value").unwrap_or(0.0).clamp(0.0, 1.0) as f32;
+            if value > 0.0 {
+                let col = widget
+                    .color_prop("color")
+                    .map(crate::theme::c32)
+                    .unwrap_or(self.theme.accent);
+                let fw = (rect.width() * value).max(h);
+                let fill = Rect::from_min_size(rect.min, Vec2::new(fw.min(rect.width()), h));
+                paint_rounded_gradient(
+                    &p,
+                    fill,
+                    h * 0.22,
+                    mix(col, Color32::WHITE, 0.18),
+                    mix(col, self.theme.warm, 0.18),
+                );
+                p.line_segment(
+                    [
+                        Pos2::new(fill.left() + 2.0, fill.top() + 1.2),
+                        Pos2::new(
+                            (fill.right() - 2.0).max(fill.left() + 2.0),
+                            fill.top() + 1.2,
+                        ),
+                    ],
+                    Stroke::new(0.8_f32, with_alpha(Color32::WHITE, 70)),
+                );
+                if fw < rect.width() - 4.0 {
+                    // A tiny brass needle at the current reading.
+                    let nx = rect.left() + fw;
+                    p.line_segment(
+                        [
+                            Pos2::new(nx, rect.top() - 1.5),
+                            Pos2::new(nx, rect.bottom() + 1.5),
+                        ],
+                        Stroke::new(1.4_f32, with_alpha(self.theme.warm, 220)),
+                    );
+                }
+            }
+            return;
+        }
         let r = CornerRadius::same((h * 0.5).round().clamp(1.0, 16.0) as u8);
         let track_col = if self.theme.dark {
             with_alpha(Color32::WHITE, 22)
@@ -1699,6 +2282,37 @@ impl<'a> DrawCtx<'a> {
             .color_prop("color")
             .map(crate::theme::c32)
             .unwrap_or(self.theme.accent_ink);
+        if self.theme.is_vintage() {
+            let cr = CornerRadius::same(2);
+            p.rect_filled(rect, cr, bg);
+            let edge = with_alpha(
+                mix(self.theme.warm, fg, 0.35),
+                if self.theme.dark { 130 } else { 115 },
+            );
+            p.rect_stroke(rect, cr, Stroke::new(1.0_f32, edge), StrokeKind::Inside);
+            if rect.height() >= 17.0 {
+                p.line_segment(
+                    [
+                        Pos2::new(rect.left() + 3.0, rect.top() + 1.4),
+                        Pos2::new(rect.right() - 3.0, rect.top() + 1.4),
+                    ],
+                    Stroke::new(
+                        0.8_f32,
+                        with_alpha(Color32::WHITE, if self.theme.dark { 20 } else { 66 }),
+                    ),
+                );
+            }
+            if let Some(g) = &ln.galley {
+                let gs = g.size();
+                let y = rect.center().y - gs.y * 0.5;
+                p.galley_with_override_text_color(
+                    Pos2::new(rect.center().x - gs.x * 0.5, y),
+                    g.clone(),
+                    fg,
+                );
+            }
+            return;
+        }
         let radius = (rect.height() * 0.5).min(if self.theme.is_material() { 9.0 } else { 20.0 });
         let cr = CornerRadius::same(radius.round().clamp(0.0, 255.0) as u8);
         if self.theme.is_glass() && bg.a() == 255 {
@@ -1765,7 +2379,30 @@ impl<'a> DrawCtx<'a> {
             }
         };
         let glass = self.theme.is_glass();
-        let (bg, fg, border) = if glass {
+        let vintage = self.theme.is_vintage();
+        let (bg, fg, border) = if vintage {
+            if active {
+                (
+                    mix(self.theme.accent, Color32::WHITE, 0.08 * t),
+                    self.theme.on_accent,
+                    Some(with_alpha(self.theme.warm, 195)),
+                )
+            } else {
+                (
+                    mix(
+                        mix(self.theme.surface, self.theme.bg, 0.25),
+                        self.theme.accent_soft,
+                        0.60 * t,
+                    ),
+                    mix(self.theme.text, self.theme.accent_ink, 0.55 * t),
+                    Some(mix(
+                        with_alpha(self.theme.border, 220),
+                        self.theme.accent,
+                        0.45 * t,
+                    )),
+                )
+            }
+        } else if glass {
             if active {
                 (
                     with_alpha(mix(self.theme.accent, Color32::WHITE, 0.10 * t), 232),
@@ -1806,7 +2443,7 @@ impl<'a> DrawCtx<'a> {
             (bg, fg, border)
         };
         let p = clip_painter(&self.painter, clip.intersect(rect));
-        let radius = rect.height() * 0.5;
+        let radius = if vintage { 3.0 } else { rect.height() * 0.5 };
         let cr = CornerRadius::same(radius.round().clamp(0.0, 255.0) as u8);
         if glass {
             let top = with_alpha(
@@ -1825,11 +2462,41 @@ impl<'a> DrawCtx<'a> {
                 self.theme,
                 if active { 0.95 } else { 0.75 },
             );
+        } else if vintage {
+            if active {
+                paint_rounded_gradient(
+                    &p,
+                    rect,
+                    radius,
+                    mix(bg, Color32::WHITE, 0.10),
+                    mix(bg, self.theme.text, 0.06),
+                );
+            } else {
+                let top = mix(
+                    bg,
+                    Color32::WHITE,
+                    if self.theme.dark { 0.04 } else { 0.14 },
+                );
+                paint_rounded_gradient(&p, rect, radius, top, bg);
+            }
         } else {
             p.rect_filled(rect, cr, bg);
         }
         if let Some(b) = border {
-            p.rect_stroke(rect, cr, Stroke::new(1.0_f32, b), StrokeKind::Inside);
+            p.rect_stroke(
+                rect,
+                cr,
+                Stroke::new(if vintage { 1.0_f32 } else { 1.0_f32 }, b),
+                StrokeKind::Inside,
+            );
+        }
+        if vintage && active && !disabled {
+            p.rect_stroke(
+                rect.shrink(2.4),
+                CornerRadius::same(1),
+                Stroke::new(0.75_f32, with_alpha(self.theme.on_accent, 70)),
+                StrokeKind::Inside,
+            );
         }
         let icon = widget.str_prop("icon");
         let icon_size = 15.0;

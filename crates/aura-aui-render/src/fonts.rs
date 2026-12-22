@@ -18,6 +18,13 @@ pub const SERIF_ITALIC: &str = "aui-serif-italic";
 pub const SERIF_BRITISH: &str = "aui-serif-british";
 pub const SERIF_BRITISH_BOLD: &str = "aui-serif-british-bold";
 pub const SERIF_BRITISH_ITALIC: &str = "aui-serif-british-italic";
+/// Cormorant Garamond — high-contrast display serif for the Vintage archive style.
+pub const SERIF_VINTAGE: &str = "aui-vintage-serif";
+pub const SERIF_VINTAGE_BOLD: &str = "aui-vintage-serif-bold";
+pub const SERIF_VINTAGE_ITALIC: &str = "aui-vintage-serif-italic";
+/// Cinzel — inscriptional capitals for archive labels, badges and buttons.
+pub const CAPS: &str = "aui-caps";
+pub const CAPS_BOLD: &str = "aui-caps-bold";
 pub const MONO: &str = "aui-mono";
 
 const FALLBACK_PATHS: &[&str] = &[
@@ -74,6 +81,36 @@ pub fn install(ctx: &egui::Context) {
         SERIF_ITALIC.to_string(),
         Arc::new(FontData::from_static(include_bytes!(
             "../../../assets/fonts/InstrumentSerif-Italic.ttf"
+        ))),
+    );
+    fonts.font_data.insert(
+        SERIF_VINTAGE.to_string(),
+        Arc::new(FontData::from_static(include_bytes!(
+            "../../../assets/fonts/CormorantGaramond-SemiBold.ttf"
+        ))),
+    );
+    fonts.font_data.insert(
+        SERIF_VINTAGE_BOLD.to_string(),
+        Arc::new(FontData::from_static(include_bytes!(
+            "../../../assets/fonts/CormorantGaramond-Bold.ttf"
+        ))),
+    );
+    fonts.font_data.insert(
+        SERIF_VINTAGE_ITALIC.to_string(),
+        Arc::new(FontData::from_static(include_bytes!(
+            "../../../assets/fonts/CormorantGaramond-MediumItalic.ttf"
+        ))),
+    );
+    fonts.font_data.insert(
+        CAPS.to_string(),
+        Arc::new(FontData::from_static(include_bytes!(
+            "../../../assets/fonts/Cinzel-SemiBold.ttf"
+        ))),
+    );
+    fonts.font_data.insert(
+        CAPS_BOLD.to_string(),
+        Arc::new(FontData::from_static(include_bytes!(
+            "../../../assets/fonts/Cinzel-Bold.ttf"
         ))),
     );
     fonts.font_data.insert(
@@ -141,6 +178,17 @@ pub fn install(ctx: &egui::Context) {
         chain(&[SERIF_ITALIC]),
     );
     for name in [SERIF_BRITISH, SERIF_BRITISH_BOLD, SERIF_BRITISH_ITALIC] {
+        fonts
+            .families
+            .insert(FontFamily::Name(name.into()), chain(&[name]));
+    }
+    for name in [
+        SERIF_VINTAGE,
+        SERIF_VINTAGE_BOLD,
+        SERIF_VINTAGE_ITALIC,
+        CAPS,
+        CAPS_BOLD,
+    ] {
         fonts
             .families
             .insert(FontFamily::Name(name.into()), chain(&[name]));

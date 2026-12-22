@@ -4,8 +4,10 @@
 //! surface in light and dark modes.
 //!
 //! Two independent axes shape the look:
-//! - [`UiStyle`]: **Material** (Google / Android, Material 3) or **Glass**
-//!   (Apple-like liquid glass).
+//! - [`UiStyle`]: **Vintage** (the default archive look: aged paper, ink,
+//!   vermilion and brass; inspired by mid-century retro-futurist archives),
+//!   **Material** (Google / Android, Material 3) or **Glass** (Apple-like
+//!   liquid glass).
 //! - [`RegionStyle`]: the regional aesthetic — **Classic** (Aura's original
 //!   sage & paper), **Chinese** (新中式: rice paper, cinnabar, jade & gilt),
 //!   **Japanese** (和モダン: washi, indigo, sakura & mist) or **British**
@@ -18,6 +20,9 @@
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UiStyle {
+    /// Vintage archive — aged paper, ink-green, vermilion seals and brass
+    /// rules with Cormorant / Cinzel typography and engraved motifs.
+    Vintage,
     /// Material 3 — Google / Android: tonal surfaces, pill controls, flat depth.
     Material,
     /// Liquid Glass — Apple-like translucent panels, specular rims, soft depth.
@@ -26,22 +31,24 @@ pub enum UiStyle {
 
 impl Default for UiStyle {
     fn default() -> Self {
-        UiStyle::Material
+        UiStyle::Vintage
     }
 }
 
 impl UiStyle {
-    pub const ALL: [UiStyle; 2] = [UiStyle::Material, UiStyle::Glass];
+    pub const ALL: [UiStyle; 3] = [UiStyle::Vintage, UiStyle::Material, UiStyle::Glass];
 
     pub fn parse(name: &str) -> Self {
         match name {
             "glass" => UiStyle::Glass,
-            _ => UiStyle::Material,
+            "material" => UiStyle::Material,
+            _ => UiStyle::Vintage,
         }
     }
 
     pub fn as_str(self) -> &'static str {
         match self {
+            UiStyle::Vintage => "vintage",
             UiStyle::Material => "material",
             UiStyle::Glass => "glass",
         }
@@ -49,9 +56,14 @@ impl UiStyle {
 
     pub fn label(self) -> &'static str {
         match self {
-            UiStyle::Material => "Material",
+            UiStyle::Vintage => "Vintage 1999",
+            UiStyle::Material => "Material 3",
             UiStyle::Glass => "Liquid Glass",
         }
+    }
+
+    pub fn is_vintage(self) -> bool {
+        self == UiStyle::Vintage
     }
 }
 
@@ -177,10 +189,52 @@ impl ThemeTokens {
     /// Palette for a light/dark mode, design language and regional aesthetic.
     pub fn for_style(theme: &str, style: UiStyle, region: RegionStyle) -> Self {
         let dark = theme == "dark";
+        if style == UiStyle::Vintage {
+            return Self::vintage(dark);
+        }
         let base = Self::region_base(dark, region);
         match style {
+            UiStyle::Vintage => Self::vintage(dark),
             UiStyle::Material => base.material_tuned(dark),
             UiStyle::Glass => base.glass_tuned(dark),
+        }
+    }
+
+    /// The default Asian-inspired archive palette: aged ivory paper, ink
+    /// green, vermilion wax-seal red, antique brass and a breath of verdigris.
+    pub fn vintage(dark: bool) -> Self {
+        if !dark {
+            ThemeTokens {
+                bg: "#EFE4CC".into(),
+                surface: "#F7EFDC".into(),
+                surface2: "#E4D5B7".into(),
+                text: "#20261F".into(),
+                muted: "#6E6049".into(),
+                border: "#B9A37D".into(),
+                accent: "#A43A28".into(),
+                accent_soft: "#EBD2BF".into(),
+                accent_ink: "#6B1F16".into(),
+                warm: "#AD8647".into(),
+                danger: "#A62C21".into(),
+                on_accent: "#FBF4E4".into(),
+                sky: "#C7D6CE".into(),
+            }
+        } else {
+            ThemeTokens {
+                bg: "#111917".into(),
+                surface: "#172320".into(),
+                surface2: "#1E2D28".into(),
+                text: "#EFE4CC".into(),
+                muted: "#AC9D80".into(),
+                border: "#3B473E".into(),
+                accent: "#D15E43".into(),
+                accent_soft: "#36241F".into(),
+                accent_ink: "#F2C6A6".into(),
+                warm: "#CBA35E".into(),
+                danger: "#E06A4F".into(),
+                on_accent: "#1B0E0A".into(),
+                sky: "#25413C".into(),
+            }
         }
     }
 
@@ -428,16 +482,38 @@ mod tests {
                         assert!(hex.starts_with('#'), "bad hex {hex}");
                         assert!(hex[1..].chars().all(|c| c.is_ascii_hexdigit()));
                     }
-                    seen.push((t.bg, t.accent, t.text));
+                    if style != UiStyle::Vintage {
+                        seen.push((t.bg, t.accent, t.text));
+                    }
                 }
             }
-            // Each of the eight style/region combinations on a given mode
-            // must produce a distinct palette.
+            // Each of the eight Material/Glass × region combinations on a
+            // given mode must produce a distinct palette.
             for i in 0..seen.len() {
                 for j in (i + 1)..seen.len() {
                     assert_ne!(seen[i], seen[j], "palettes {i} and {j} collided");
                 }
             }
+            // Vintage has a dedicated archive palette, independent of region,
+            // and it must not collide with any regional palette.
+            let vintage = ThemeTokens::for_style(dark, UiStyle::Vintage, RegionStyle::Japanese);
+            assert_eq!(
+                (
+                    vintage.bg.clone(),
+                    vintage.accent.clone(),
+                    vintage.text.clone()
+                ),
+                (
+                    ThemeTokens::for_style(dark, UiStyle::Vintage, RegionStyle::Classic).bg,
+                    ThemeTokens::vintage(dark == "dark").accent,
+                    ThemeTokens::vintage(dark == "dark").text,
+                )
+            );
+            assert!(!seen.contains(&(
+                vintage.bg.clone(),
+                vintage.accent.clone(),
+                vintage.text.clone()
+            )));
         }
     }
 
@@ -449,9 +525,11 @@ mod tests {
         for region in RegionStyle::ALL {
             assert_eq!(RegionStyle::parse(region.as_str()), region);
         }
-        assert_eq!(UiStyle::parse("nonsense"), UiStyle::Material);
+        assert_eq!(UiStyle::parse("nonsense"), UiStyle::Vintage);
         assert_eq!(RegionStyle::parse("nonsense"), RegionStyle::Japanese);
-        assert_eq!(UiStyle::default(), UiStyle::Material);
+        assert_eq!(UiStyle::default(), UiStyle::Vintage);
         assert_eq!(RegionStyle::default(), RegionStyle::Japanese);
+        assert!(UiStyle::Vintage.is_vintage());
+        assert!(!UiStyle::Material.is_vintage());
     }
 }

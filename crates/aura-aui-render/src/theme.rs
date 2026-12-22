@@ -1,8 +1,8 @@
 //! Color themes for the native shell and for AuraUI pages. Both are derived
 //! from the same `ThemeTokens` so built-in pages, websites and chrome share
-//! a palette in light and dark mode, while [`UiStyle`] (Material / Glass) and
-//! [`RegionStyle`] (Classic / Chinese / Japanese / British) drive the shape,
-//! depth, materials and ornament system.
+//! a palette in light and dark mode, while [`UiStyle`] (Vintage / Material /
+//! Glass) and [`RegionStyle`] (Classic / Chinese / Japanese / British) drive
+//! the shape, depth, materials and ornament system.
 
 use aura_aui::theme::{RegionStyle, UiStyle};
 use aura_aui::widget::Color as AuiColor;
@@ -70,11 +70,27 @@ impl LayoutTheme {
     }
 
     pub fn new_styled(t: &ThemeTokens, dark: bool, style: UiStyle, region: RegionStyle) -> Self {
-        let code_bg = match (dark, style) {
-            (true, UiStyle::Material) => Color32::from_rgb(11, 17, 15),
-            (true, UiStyle::Glass) => Color32::from_rgb(8, 12, 18),
-            (false, UiStyle::Material) => Color32::from_rgb(27, 33, 31),
-            (false, UiStyle::Glass) => Color32::from_rgb(25, 30, 42),
+        let (code_bg, code_fg) = match (dark, style) {
+            (_, UiStyle::Vintage) => (
+                Color32::from_rgb(0x14, 0x1E, 0x1B),
+                Color32::from_rgb(0xEC, 0xDF, 0xC4),
+            ),
+            (true, UiStyle::Material) => (
+                Color32::from_rgb(11, 17, 15),
+                Color32::from_rgb(0xDC, 0xEF, 0xE4),
+            ),
+            (true, UiStyle::Glass) => (
+                Color32::from_rgb(8, 12, 18),
+                Color32::from_rgb(0xDC, 0xEF, 0xE4),
+            ),
+            (false, UiStyle::Material) => (
+                Color32::from_rgb(27, 33, 31),
+                Color32::from_rgb(0xDC, 0xEF, 0xE4),
+            ),
+            (false, UiStyle::Glass) => (
+                Color32::from_rgb(25, 30, 42),
+                Color32::from_rgb(0xDC, 0xEF, 0xE4),
+            ),
         };
         LayoutTheme {
             bg: hex(&t.bg),
@@ -91,7 +107,7 @@ impl LayoutTheme {
             on_accent: hex(&t.on_accent),
             sky: hex(&t.sky),
             code_bg,
-            code_fg: Color32::from_rgb(0xDC, 0xEF, 0xE4),
+            code_fg,
             style,
             region,
             dark,
@@ -163,6 +179,53 @@ impl ChromeTheme {
             shadow,
             highlight,
         ) = match style {
+            UiStyle::Vintage => {
+                if !dark {
+                    // Aged archive desk: a deep ink-green canvas holding
+                    // parchment pages, brass rules and a vermilion seal.
+                    let canvas = Color32::from_rgb(0x16, 0x23, 0x1F);
+                    let canvas_top = mix(canvas, layout.sky, 0.24);
+                    let canvas_bottom = mix(canvas, Color32::from_rgb(0x0B, 0x13, 0x11), 0.45);
+                    let sb_top = mix(layout.surface, layout.surface2, 0.55);
+                    let sb_bottom = mix(layout.surface2, layout.border, 0.18);
+                    let tab_active = layout.accent_soft;
+                    let tab_hover = Color32::from_rgba_unmultiplied(0x8C, 0x55, 0x2F, 16);
+                    let glass = layout.surface;
+                    (
+                        canvas,
+                        canvas_top,
+                        canvas_bottom,
+                        sb_top,
+                        sb_bottom,
+                        tab_active,
+                        tab_hover,
+                        glass,
+                        Color32::from_rgba_unmultiplied(0, 0, 0, 104),
+                        Color32::from_rgb(0xD8, 0xC3, 0x94),
+                    )
+                } else {
+                    let canvas = Color32::from_rgb(0x08, 0x10, 0x0F);
+                    let canvas_top = mix(canvas, layout.sky, 0.30);
+                    let canvas_bottom = Color32::from_rgb(0x05, 0x0A, 0x09);
+                    let sb_top = layout.surface;
+                    let sb_bottom = mix(layout.bg, layout.surface2, 0.35);
+                    let tab_active = mix(layout.surface2, layout.sky, 0.28);
+                    let tab_hover = Color32::from_rgba_unmultiplied(255, 255, 255, 16);
+                    let glass = layout.surface;
+                    (
+                        canvas,
+                        canvas_top,
+                        canvas_bottom,
+                        sb_top,
+                        sb_bottom,
+                        tab_active,
+                        tab_hover,
+                        glass,
+                        Color32::from_rgba_unmultiplied(0, 0, 0, 140),
+                        Color32::from_rgb(0xCE, 0xB4, 0x7E),
+                    )
+                }
+            }
             UiStyle::Material => {
                 let canvas = layout.bg;
                 let canvas_top = mix(layout.bg, layout.surface, if dark { 0.12 } else { 0.35 });
@@ -271,14 +334,22 @@ impl ChromeTheme {
             glass,
             shadow,
             highlight,
-            glow_a: layout.accent,
+            glow_a: if style == UiStyle::Vintage {
+                layout.warm
+            } else {
+                layout.accent
+            },
             glow_b: if style == UiStyle::Glass {
                 mix(layout.warm, layout.danger, 0.12)
+            } else if style == UiStyle::Vintage {
+                layout.danger
             } else {
                 layout.warm
             },
             glow_c: if style == UiStyle::Glass {
                 mix(layout.sky, layout.accent, 0.55)
+            } else if style == UiStyle::Vintage {
+                mix(layout.sky, Color32::from_rgb(0x3C, 0x6C, 0x66), 0.55)
             } else {
                 layout.sky
             },
@@ -307,10 +378,19 @@ impl ChromeTheme {
         self.style == UiStyle::Material
     }
 
+    pub fn is_vintage(&self) -> bool {
+        self.style == UiStyle::Vintage
+    }
+
     /// Rounded-corner radius for cards and large panels, combining the
     /// widget's base radius with the design language and regional cut.
     pub fn card_radius(&self, base: f32) -> f32 {
+        if self.style == UiStyle::Vintage {
+            // Crisp archival cards: gentle corners rather than pills.
+            return (base * 0.22 + 2.0).clamp(2.0, 10.0);
+        }
         let style_delta = match self.style {
+            UiStyle::Vintage => 0.0,
             UiStyle::Material => 3.0,
             UiStyle::Glass => 8.0,
         };

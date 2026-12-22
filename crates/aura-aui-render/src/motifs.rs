@@ -5,7 +5,7 @@
 //! so it stays behind content and never competes with readability.
 
 use crate::theme::{mix, with_alpha, ChromeTheme};
-use aura_aui::theme::RegionStyle;
+use aura_aui::theme::{RegionStyle, UiStyle};
 use egui::epaint::{Mesh, Vertex, WHITE_UV};
 use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2};
 
@@ -72,10 +72,386 @@ fn paint_blossom(
     p.circle_filled(center, r * 0.22, heart_col);
 }
 
+fn quad_curve(p0: (f32, f32), p1: (f32, f32), p2: (f32, f32), steps: usize) -> Vec<(f32, f32)> {
+    (0..=steps)
+        .map(|i| {
+            let t = i as f32 / steps as f32;
+            let u = 1.0 - t;
+            (
+                u * u * p0.0 + 2.0 * u * t * p1.0 + t * t * p2.0,
+                u * u * p0.1 + 2.0 * u * t * p1.1 + t * t * p2.1,
+            )
+        })
+        .collect()
+}
+
+fn vintage_alpha(v: f32, strength: f32, dark: bool) -> u8 {
+    let boost = if dark { 1.35 } else { 1.0 } * strength;
+    (v * boost).clamp(0.0, 255.0) as u8
+}
+
+/// A deterministic, low-cost paper-fibre/speckle overlay for the archive
+/// aesthetic. Uses a stable integer hash so the texture never flickers.
+pub fn paint_paper_grain(painter: &Painter, rect: Rect, dark: bool, strength: f32) {
+    if !rect.is_positive() || rect.width() < 8.0 || rect.height() < 8.0 {
+        return;
+    }
+    let clip = painter.clip_rect().intersect(rect);
+    if !clip.is_positive() {
+        return;
+    }
+    let p = painter.with_clip_rect(clip);
+    let area = rect.width() * rect.height();
+    let n = ((area / 1500.0) as u32).clamp(18, 180);
+    let fibre_col = if dark {
+        Color32::from_rgb(0xE8, 0xDC, 0xC0)
+    } else {
+        Color32::from_rgb(0x4A, 0x3C, 0x29)
+    };
+    let mut h = 0x9E37_79B9u32;
+    for i in 0..n {
+        h ^= h << 13;
+        h ^= h >> 17;
+        h ^= h << 5;
+        let fx = ((h & 0xFFFF) as f32) / 65535.0;
+        h = h
+            .wrapping_mul(0x85EB_CA6B)
+            .wrapping_add(i.wrapping_mul(0xC2B2_AE35));
+        let fy = ((h >> 8 & 0xFFFF) as f32) / 65535.0;
+        let x = rect.left() + fx * rect.width();
+        let y = rect.top() + fy * rect.height();
+        let kind = h >> 24;
+        let alpha = vintage_alpha(10.0 + (kind % 16) as f32, strength, dark);
+        if kind % 5 == 0 {
+            // Short horizontal paper fibre.
+            let len = 2.5 + ((kind >> 3) % 7) as f32;
+            let tilt = (((kind >> 7) % 5) as f32 - 2.0) * 0.25;
+            p.line_segment(
+                [Pos2::new(x, y), Pos2::new(x + len, y + tilt)],
+                Stroke::new(0.7_f32, with_alpha(fibre_col, alpha)),
+            );
+        } else {
+            p.circle_filled(
+                Pos2::new(x, y),
+                0.5 + (kind % 3) as f32 * 0.22,
+                with_alpha(fibre_col, alpha),
+            );
+        }
+    }
+}
+
+/// Double-rule inner hairline and stepped corner ornaments for archive
+/// cards and panels. Works over any background; uses brass and sepia ink.
+pub fn paint_archive_frame(
+    painter: &Painter,
+    rect: Rect,
+    radius: f32,
+    theme: &ChromeTheme,
+    strength: f32,
+) {
+    if rect.width() < 24.0 || rect.height() < 24.0 {
+        return;
+    }
+    let clip = painter.clip_rect().intersect(rect);
+    if !clip.is_positive() {
+        return;
+    }
+    let p = painter.with_clip_rect(clip);
+    let dark = theme.dark;
+    let inset = if rect.height() < 46.0 { 3.0 } else { 4.5 };
+    let inner = rect.shrink(inset);
+    if inner.width() < 8.0 || inner.height() < 8.0 {
+        return;
+    }
+    let cr = CornerRadius::same((radius - inset).max(1.0).round().clamp(0.0, 255.0) as u8);
+    let rule = if dark {
+        mix(theme.warm, theme.text, 0.35)
+    } else {
+        mix(theme.warm, theme.text, 0.45)
+    };
+    p.rect_stroke(
+        inner,
+        cr,
+        Stroke::new(
+            1.0_f32,
+            with_alpha(rule, vintage_alpha(78.0, strength, dark)),
+        ),
+        StrokeKind::Inside,
+    );
+    if rect.width() < 120.0 || rect.height() < 70.0 {
+        return;
+    }
+    let corner_col = with_alpha(
+        if dark {
+            theme.warm
+        } else {
+            mix(theme.warm, theme.text, 0.35)
+        },
+        vintage_alpha(if dark { 135.0 } else { 115.0 }, strength, dark),
+    );
+    let arm = 12.0_f32;
+    let off = 8.0_f32;
+    let corners = [
+        (rect.left() + off, rect.top() + off, 1.0_f32, 1.0_f32),
+        (rect.right() - off, rect.top() + off, -1.0_f32, 1.0_f32),
+        (rect.left() + off, rect.bottom() - off, 1.0_f32, -1.0_f32),
+        (rect.right() - off, rect.bottom() - off, -1.0_f32, -1.0_f32),
+    ];
+    for (cx, cy, sx, sy) in corners {
+        p.line_segment(
+            [Pos2::new(cx, cy), Pos2::new(cx + sx * arm, cy)],
+            Stroke::new(1.0_f32, corner_col),
+        );
+        p.line_segment(
+            [Pos2::new(cx, cy), Pos2::new(cx, cy + sy * arm)],
+            Stroke::new(1.0_f32, corner_col),
+        );
+        // A tiny brass diamond set into each corner.
+        let d = 2.2_f32;
+        let dc = Pos2::new(cx + sx * 4.0, cy + sy * 4.0);
+        p.add(Shape::convex_polygon(
+            vec![
+                Pos2::new(dc.x, dc.y - d),
+                Pos2::new(dc.x + d, dc.y),
+                Pos2::new(dc.x, dc.y + d),
+                Pos2::new(dc.x - d, dc.y),
+            ],
+            corner_col,
+            Stroke::NONE,
+        ));
+    }
+}
+
+fn stamp_star(p: &Painter, c: Pos2, r: f32, col: Color32) {
+    let mut pts = Vec::with_capacity(8);
+    for i in 0..8 {
+        let a = i as f32 * std::f32::consts::PI / 4.0;
+        let rr = if i % 2 == 0 { r } else { r * 0.32 };
+        pts.push(Pos2::new(c.x + rr * a.cos(), c.y + rr * a.sin()));
+    }
+    p.add(Shape::convex_polygon(pts, col, Stroke::NONE));
+}
+
+/// The archival watermark: a brass astrolabe / compass rose, art-nouveau
+/// corner curves, constellation marks and a soft halftone fade. Kept at low
+/// alpha so page copy remains the focus.
+pub fn paint_archive_watermark(painter: &Painter, rect: Rect, theme: &ChromeTheme, strength: f32) {
+    if !rect.is_positive() || rect.width() < 80.0 || rect.height() < 80.0 {
+        return;
+    }
+    let clip = painter.clip_rect().intersect(rect);
+    if !clip.is_positive() {
+        return;
+    }
+    let p = painter.with_clip_rect(clip);
+    let dark = theme.dark;
+    let a = |v: f32| vintage_alpha(v, strength, dark);
+    let w = rect.width();
+    let h = rect.height();
+    let ink_brass = if dark {
+        mix(theme.warm, theme.text, 0.25)
+    } else {
+        mix(theme.warm, theme.text, 0.42)
+    };
+    let line_col = with_alpha(ink_brass, a(58.0));
+    let faint = with_alpha(ink_brass, a(30.0));
+
+    // ---- Astrolabe / compass rose in the upper right ----------------
+    let c = Pos2::new(
+        rect.right() - 104.0,
+        rect.top() + (h * 0.26).clamp(94.0, 190.0),
+    );
+    let r = 88.0_f32.min(w * 0.22).max(54.0);
+    p.circle_filled(c, r * 0.96, with_alpha(theme.warm, a(10.0)));
+    p.circle_stroke(c, r, Stroke::new(1.2_f32, line_col));
+    p.circle_stroke(c, r * 0.82, Stroke::new(0.9_f32, faint));
+    p.circle_stroke(c, r * 0.56, Stroke::new(0.9_f32, faint));
+    p.circle_stroke(c, r * 0.30, Stroke::new(1.0_f32, line_col));
+    // Tick marks around the rim (every 15 degrees, longer every 90).
+    for i in 0..24 {
+        let ang = i as f32 * std::f32::consts::TAU / 24.0;
+        let (s, co) = (ang.sin(), ang.cos());
+        let long = i % 6 == 0;
+        let r0 = r * if long { 0.72 } else { 0.86 };
+        p.line_segment(
+            [
+                Pos2::new(c.x + r0 * co, c.y + r0 * s),
+                Pos2::new(c.x + r * co, c.y + r * s),
+            ],
+            Stroke::new(
+                if long { 1.2_f32 } else { 0.8_f32 },
+                if long { line_col } else { faint },
+            ),
+        );
+    }
+    // Eight-point compass star and intercardinal rays.
+    for i in 0..8 {
+        let ang = i as f32 * std::f32::consts::TAU / 8.0;
+        let (s, co) = (ang.sin(), ang.cos());
+        let len = if i % 2 == 0 { r * 0.66 } else { r * 0.42 };
+        p.line_segment(
+            [
+                Pos2::new(c.x + r * 0.10 * co, c.y + r * 0.10 * s),
+                Pos2::new(c.x + len * co, c.y + len * s),
+            ],
+            Stroke::new(if i % 2 == 0 { 1.0_f32 } else { 0.7_f32 }, line_col),
+        );
+        // Small diamond points at cardinal ends.
+        if i % 2 == 0 {
+            let tip = Pos2::new(c.x + len * co, c.y + len * s);
+            let perp = Vec2::new(-s, co) * 3.2;
+            let back = Vec2::new(co, s) * 7.0;
+            p.add(Shape::convex_polygon(
+                vec![tip, tip - back + perp, tip - back - perp],
+                with_alpha(theme.accent, a(44.0)),
+                Stroke::NONE,
+            ));
+        }
+    }
+    p.circle_filled(c, r * 0.055, with_alpha(theme.accent, a(110.0)));
+    // A thin orbital arc crossing the dial, like a celestial chart.
+    let mut orbit = Vec::with_capacity(32);
+    for i in 0..=30 {
+        let ang = -0.72 + i as f32 / 30.0 * 4.55;
+        orbit.push(Pos2::new(
+            c.x + r * 1.18 * ang.cos(),
+            c.y + r * 0.42 * ang.sin(),
+        ));
+    }
+    p.add(Shape::line(orbit, Stroke::new(0.8_f32, faint)));
+
+    // ---- Star chart in the upper-left --------------------------------
+    let stars = [
+        (0.06, 0.12),
+        (0.12, 0.20),
+        (0.19, 0.17),
+        (0.26, 0.26),
+        (0.09, 0.32),
+    ];
+    let pts: Vec<Pos2> = stars
+        .iter()
+        .map(|(fx, fy)| Pos2::new(rect.left() + w * fx, rect.top() + h * fy))
+        .collect();
+    for pair in [(0, 1), (1, 2), (2, 3), (1, 4), (4, 0)] {
+        p.line_segment(
+            [pts[pair.0], pts[pair.1]],
+            Stroke::new(0.7_f32, with_alpha(ink_brass, a(34.0))),
+        );
+    }
+    for (i, pt) in pts.iter().enumerate() {
+        stamp_star(
+            &p,
+            *pt,
+            if i % 2 == 0 { 4.2 } else { 2.8 },
+            with_alpha(theme.warm, a(64.0)),
+        );
+    }
+
+    // ---- Halftone dot fade along the lower-right corner --------------
+    let dot_col = with_alpha(ink_brass, a(44.0));
+    let region_w = (w * 0.34).clamp(110.0, 360.0);
+    let region_h = (h * 0.34).clamp(100.0, 300.0);
+    let x0 = rect.right() - region_w;
+    let y0 = rect.bottom() - region_h;
+    let step = 11.0_f32;
+    let mut gy = 0;
+    let mut y = y0;
+    while y < rect.bottom() - 18.0 {
+        let mut gx = 0;
+        let mut x = x0 + if gy % 2 == 0 { 0.0 } else { step * 0.5 };
+        while x < rect.right() - 12.0 {
+            let dx = (x - x0) / region_w;
+            let dy = (y - y0) / region_h;
+            let density = (dx * 0.72 + dy * 0.72 - 0.55).clamp(0.0, 1.0);
+            if density > 0.05 {
+                let rr = 0.7 + density * 2.2;
+                let alpha = (a(34.0) as f32 * (0.25 + 0.75 * density)) as u8;
+                p.circle_filled(Pos2::new(x, y), rr, with_alpha(ink_brass, alpha));
+            }
+            x += step;
+            gx += 1;
+            if gx > 60 {
+                break;
+            }
+        }
+        y += step * 0.9;
+        gy += 1;
+        if gy > 60 {
+            break;
+        }
+    }
+
+    // ---- Art-nouveau whiplash curves, lower-left ---------------------
+    let base = Pos2::new(rect.left() + 18.0, rect.bottom() - 14.0);
+    for (k, scale) in [(0.0_f32, 1.0_f32), (1.0, 0.74), (2.0, 0.52)] {
+        let ox = 26.0 * k;
+        let w1 = quad_curve(
+            (base.x + ox, base.y),
+            (base.x + 26.0 + ox, base.y - 78.0 * scale),
+            (base.x + 104.0 * scale + ox, base.y - 24.0 * scale),
+            18,
+        );
+        let mut path: Vec<Pos2> = w1.into_iter().map(|(x, y)| Pos2::new(x, y)).collect();
+        let w2 = quad_curve(
+            (base.x + 104.0 * scale + ox, base.y - 24.0 * scale),
+            (base.x + 136.0 * scale + ox, base.y + 4.0),
+            (base.x + 156.0 * scale + ox, base.y - 58.0 * scale),
+            18,
+        );
+        path.extend(w2.into_iter().skip(1).map(|(x, y)| Pos2::new(x, y)));
+        p.add(Shape::line(path, Stroke::new(1.05_f32, line_col)));
+        let tip = Pos2::new(base.x + 156.0 * scale + ox, base.y - 58.0 * scale);
+        stamp_star(
+            &p,
+            tip,
+            4.0 + scale * 1.6,
+            with_alpha(theme.accent, a(60.0)),
+        );
+    }
+    // Delicate verdigris wash behind the curve cluster.
+    p.circle_filled(
+        Pos2::new(rect.left() + 70.0, rect.bottom() - 54.0),
+        58.0,
+        with_alpha(mix(theme.sky, theme.bg, 0.4), a(20.0)),
+    );
+
+    // ---- Thin tick scale along the top edge, like an old map border --
+    let tick_y = rect.top() + 9.0;
+    let x_start = rect.left() + 128.0;
+    let x_end = rect.right() - 220.0;
+    if x_end > x_start + 30.0 {
+        let groups = ((x_end - x_start) / 96.0).floor() as i32;
+        for g in 0..groups {
+            let gx = x_start + g as f32 * 96.0;
+            for i in 0..9 {
+                let x = gx + i as f32 * 12.0;
+                let long = i == 0 || i == 8;
+                p.line_segment(
+                    [
+                        Pos2::new(x, tick_y),
+                        Pos2::new(x, tick_y + if long { 5.0 } else { 3.0 }),
+                    ],
+                    Stroke::new(
+                        if long { 1.0_f32 } else { 0.7_f32 },
+                        if long { line_col } else { faint },
+                    ),
+                );
+            }
+        }
+    }
+}
+
 /// Paint the regional watermark onto a surface. `strength` scales all alpha
 /// values (1.0 for pages; slightly lower for lush glass panels).
 pub fn paint_watermark(painter: &Painter, rect: Rect, theme: &ChromeTheme, strength: f32) {
-    if !rect.is_positive() || theme.region == RegionStyle::Classic {
+    if !rect.is_positive() {
+        return;
+    }
+    if theme.style == UiStyle::Vintage {
+        paint_archive_watermark(painter, rect, theme, strength);
+        return;
+    }
+    if theme.region == RegionStyle::Classic {
         return;
     }
     let clip = painter.clip_rect().intersect(rect);
