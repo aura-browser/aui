@@ -60,6 +60,11 @@ pub const ICONS: &[&str] = &[
     "code",
     "terminal",
     "image",
+    "play",
+    "pause",
+    "rotate",
+    "eye-off",
+    "keyboard",
 ];
 
 pub fn is_icon(name: &str) -> bool {
@@ -460,6 +465,7 @@ pub fn prop_def(tag: &str, prop: &str) -> Option<(PropKind, bool)> {
         ("Chip", "text") => (Str(300), true),
         ("Chip", "icon") => (IconName, false),
         ("Chip", "active") => (Bool, false),
+        ("Chip", "disabled") => (Bool, false),
         ("Chip", "onTap") => (Callback, false),
 
         _ => return None,

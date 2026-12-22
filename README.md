@@ -19,8 +19,8 @@ provide images and receive callbacks/link clicks.
 
 | Crate | Role |
 | --- | --- |
-| `crates/aura-aui` (`aura-aui`) | The AuraUI language frontend and shared widget contract: AST, recursive-descent parser, lowering to a TypeLua chunk (`__aui_render` + `__aui_node`), line map, widget schema (`PropValue`, `WidgetNode`, 41 icon names, limits), and `ThemeTokens` palettes (light/dark). |
-| `crates/aura-aui-render` (`aura-aui-render`) | The egui-based rendering engine: constraint layout (Column/Row/Stack/Positioned/Wrap/Scroll/Page/Card/Center/SizedBox/Expanded/Spacer), painting & interaction for every widget, scroll state, text editing bridge, image texture upload, vector icons, bundled fonts, and `ChromeTheme`/`LayoutTheme` colors. |
+| `crates/aura-aui` (`aura-aui`) | The AuraUI language frontend and shared widget contract: AST, recursive-descent parser, lowering to a TypeLua chunk (`__aui_render` + `__aui_node`), line map, widget schema (`PropValue`, `WidgetNode`, 46 icon names, limits), and `ThemeTokens` palettes (light/dark). |
+| `crates/aura-aui-render` (`aura-aui-render`) | The egui-based rendering engine: constraint layout (Column/Row/Stack/Positioned/Wrap/Scroll/Page/Card/Center/SizedBox/Expanded/Spacer), painting & interaction for every widget, scroll state, text editing bridge, image texture upload, vector icons, bundled fonts, `ChromeTheme`/`LayoutTheme` colors, and find-in-page helpers (`find_widgets`, `reveal_widget`). |
 
 ## Pipeline
 
@@ -75,7 +75,7 @@ pub trait AuiHost {
 The full language reference lives in [`docs/aui-language.md`](docs/aui-language.md):
 syntax, values/interpolation/expressions, `If`/`ForEach`, all 29 widgets and
 their property ranges, layout rules, theme tokens, diagnostics and runtime
-validation. `aura-aui` 41 icons are hand-drawn vector strokes on a 24×24 grid
+validation. `aura-aui` 46 icons are hand-drawn vector strokes on a 24×24 grid
 (`crates/aura-aui-render/src/icons.rs`); no icon fonts or network assets.
 
 ## Design languages & regional themes
@@ -108,7 +108,7 @@ A system CJK font is auto-detected for Chinese/Japanese/Korean fallback
 ## Build & test
 
 ```bash
-cargo test            # 26 tests: parser/codegen/schema/widget, layout engine, themes
+cargo test            # 28 tests: parser/codegen/schema/widget, layout engine, themes, find/reveal helpers
 cargo check
 ```
 

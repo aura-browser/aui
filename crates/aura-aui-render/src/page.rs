@@ -70,6 +70,10 @@ pub struct PageState {
     pub textures: HashMap<String, egui::TextureHandle>,
     pub texture_order: VecDeque<String>,
     pub autofocus_done: HashSet<u64>,
+    /// Widget ids matching the active find-in-page query.
+    pub find_matches: HashSet<u64>,
+    /// The currently focused match (drawn more strongly than the rest).
+    pub find_current: Option<u64>,
 }
 
 struct ScrollHit {
@@ -522,6 +526,42 @@ impl<'a> DrawCtx<'a> {
                 }
             }
             _ => {}
+        }
+
+        // Find-in-page highlight: a soft wash for every match and a stronger
+        // ring for the active one. Drawn over the widget so it is visible for
+        // text, buttons, chips and fields alike.
+        if visible
+            && (self.state.find_matches.contains(&widget.id)
+                || self.state.find_current == Some(widget.id))
+        {
+            let p = clip_painter(&self.painter, clip.intersect(rect));
+            if self.state.find_current == Some(widget.id) {
+                let r = rect.expand(1.5);
+                p.rect_filled(
+                    r,
+                    CornerRadius::same(8),
+                    with_alpha(self.theme.accent, if self.theme.dark { 64 } else { 44 }),
+                );
+                p.rect_stroke(
+                    r,
+                    CornerRadius::same(8),
+                    Stroke::new(1.6_f32, self.theme.accent),
+                    StrokeKind::Inside,
+                );
+            } else {
+                p.rect_filled(
+                    rect,
+                    CornerRadius::same(6),
+                    with_alpha(self.theme.warm, if self.theme.dark { 48 } else { 42 }),
+                );
+                p.rect_stroke(
+                    rect,
+                    CornerRadius::same(6),
+                    Stroke::new(1.0_f32, with_alpha(self.theme.warm, 150)),
+                    StrokeKind::Inside,
+                );
+            }
         }
 
         // Generic children (layout node children pair 1:1 with widget children).
@@ -1702,7 +1742,8 @@ impl<'a> DrawCtx<'a> {
 
     fn paint_chip(&mut self, widget: &WidgetNode, ln: &LayoutNode, rect: Rect, clip: Rect) {
         let active = widget.bool_prop("active", false);
-        let has_cb = widget.callback("onTap").is_some();
+        let disabled = widget.bool_prop("disabled", false);
+        let has_cb = widget.callback("onTap").is_some() && !disabled;
         let id = Id::new(("aui-chip", widget.id));
         let resp = self.interact(
             rect,
@@ -1714,10 +1755,14 @@ impl<'a> DrawCtx<'a> {
                 Sense::hover()
             },
         );
-        let hovered = resp.as_ref().map(|r| r.hovered()).unwrap_or(false);
-        let t = match &resp {
-            Some(r) => self.hover(r, id),
-            None => 0.0,
+        let hovered = !disabled && resp.as_ref().map(|r| r.hovered()).unwrap_or(false);
+        let t = if disabled {
+            0.0
+        } else {
+            match &resp {
+                Some(r) => self.hover(r, id),
+                None => 0.0,
+            }
         };
         let glass = self.theme.is_glass();
         let (bg, fg, border) = if glass {
@@ -1750,6 +1795,15 @@ impl<'a> DrawCtx<'a> {
                 mix(self.theme.text, self.theme.accent_ink, 0.65 * t),
                 Some(mix(self.theme.border, self.theme.accent, 0.45 * t)),
             )
+        };
+        let (bg, fg, border) = if disabled {
+            (
+                with_alpha(bg, if glass { 120 } else { 150 }),
+                with_alpha(self.theme.muted, 135),
+                border.map(|b| with_alpha(b, 90)),
+            )
+        } else {
+            (bg, fg, border)
         };
         let p = clip_painter(&self.painter, clip.intersect(rect));
         let radius = rect.height() * 0.5;
@@ -1805,6 +1859,117 @@ impl<'a> DrawCtx<'a> {
             }
         }
     }
+}
+
+/// Return the ids of text-bearing widgets whose visible text contains
+/// `query` (case-insensitive), in document order and capped at 500 matches.
+pub fn find_widgets(root: &WidgetNode, query: &str) -> Vec<u64> {
+    let needle = query.trim().to_lowercase();
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    fn text_of(node: &WidgetNode) -> Option<&str> {
+        match node.tag.as_str() {
+            "Text" | "Code" | "Link" | "Badge" | "Chip" => node.str_prop("text"),
+            "Button" => node.str_prop("label"),
+            "Checkbox" | "Switch" => node.str_prop("label"),
+            "TextField" => node.str_prop("placeholder"),
+            _ => None,
+        }
+    }
+    fn walk(node: &WidgetNode, needle: &str, out: &mut Vec<u64>) {
+        if out.len() >= 500 {
+            return;
+        }
+        if let Some(text) = text_of(node) {
+            if !text.is_empty() && text.to_lowercase().contains(needle) {
+                out.push(node.id);
+            }
+        }
+        for child in &node.children {
+            walk(child, needle, out);
+            if out.len() >= 500 {
+                return;
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, &needle, &mut out);
+    out
+}
+
+/// Scroll the nearest scroll container(s) so `widget_id` is visible near the
+/// middle of the viewport. Uses the unscrolled layout geometry so nested
+/// scroll regions remain consistent. Returns true when the widget exists.
+pub fn reveal_widget(cache: &PageCache, state: &mut PageState, widget_id: u64) -> bool {
+    #[derive(Clone)]
+    struct ScrollCtx {
+        id: u64,
+        top: f32,
+        view_h: f32,
+        content_h: f32,
+    }
+    fn walk(
+        node: &LayoutNode,
+        parent_origin: Pos2,
+        chain: &mut Vec<ScrollCtx>,
+        target: u64,
+        found: &mut Option<(f32, Vec<ScrollCtx>)>,
+    ) -> bool {
+        let abs_min = parent_origin + node.rect.min.to_vec2();
+        if node.id == target {
+            *found = Some((abs_min.y, chain.clone()));
+            return true;
+        }
+        if let Some(content_h) = node.scroll_content {
+            if let Some(inner) = node.children.first() {
+                let inner_origin = abs_min + inner.rect.min.to_vec2();
+                chain.push(ScrollCtx {
+                    id: node.id,
+                    top: abs_min.y,
+                    view_h: node.rect.height(),
+                    content_h,
+                });
+                let hit = if inner.id == target {
+                    *found = Some((inner_origin.y, chain.clone()));
+                    true
+                } else {
+                    inner
+                        .children
+                        .iter()
+                        .any(|c| walk(c, inner_origin, chain, target, found))
+                };
+                if hit {
+                    return true;
+                }
+                chain.pop();
+            }
+            return false;
+        }
+        node.children
+            .iter()
+            .any(|c| walk(c, abs_min, chain, target, found))
+    }
+    let mut chain = Vec::new();
+    let mut found = None;
+    if !walk(
+        &cache.layout.root,
+        Pos2::ZERO,
+        &mut chain,
+        widget_id,
+        &mut found,
+    ) {
+        return false;
+    }
+    if let Some((target_y, contexts)) = found {
+        for ctx in contexts {
+            let max_scroll = (ctx.content_h - ctx.view_h).max(0.0);
+            let desired = target_y - ctx.top - ctx.view_h * 0.42;
+            let off = desired.clamp(0.0, max_scroll);
+            state.scroll.insert(ctx.id, off);
+        }
+    }
+    true
 }
 
 /// Mask the four corners of `rect` outside a rounded rectangle, painting
@@ -1873,4 +2038,143 @@ pub fn mask_rounded_corners_solid(
     color: Color32,
 ) {
     mask_rounded_corners(painter, rect, radius, [color; 4]);
+}
+
+#[cfg(test)]
+mod find_tests {
+    use super::*;
+    use aura_aui::widget::PropValue;
+    use std::collections::BTreeMap;
+
+    fn node(
+        id: u64,
+        tag: &str,
+        props: Vec<(&str, PropValue)>,
+        children: Vec<WidgetNode>,
+    ) -> WidgetNode {
+        WidgetNode {
+            id,
+            tag: tag.into(),
+            key: None,
+            props: props
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v))
+                .collect::<BTreeMap<_, _>>(),
+            children,
+        }
+    }
+
+    #[test]
+    fn find_widgets_matches_text_bearing_widgets_in_order() {
+        let tree = node(
+            1,
+            "Page",
+            vec![],
+            vec![
+                node(
+                    2,
+                    "Text",
+                    vec![("text", PropValue::Str("Hello Sakura".into()))],
+                    vec![],
+                ),
+                node(
+                    3,
+                    "Column",
+                    vec![],
+                    vec![
+                        node(
+                            4,
+                            "Button",
+                            vec![("label", PropValue::Str("Open settings".into()))],
+                            vec![],
+                        ),
+                        node(
+                            5,
+                            "Text",
+                            vec![("text", PropValue::Str("another line".into()))],
+                            vec![],
+                        ),
+                        node(
+                            6,
+                            "Chip",
+                            vec![("text", PropValue::Str("SAKURA mood".into()))],
+                            vec![],
+                        ),
+                    ],
+                ),
+                node(
+                    7,
+                    "TextField",
+                    vec![("placeholder", PropValue::Str("Search sakura".into()))],
+                    vec![],
+                ),
+            ],
+        );
+        assert_eq!(find_widgets(&tree, "sakura"), vec![2, 6, 7]);
+        assert_eq!(find_widgets(&tree, "OPEN SETTINGS"), vec![4]);
+        assert_eq!(find_widgets(&tree, "missing"), Vec::<u64>::new());
+        assert!(find_widgets(&tree, "   ").is_empty());
+    }
+
+    #[test]
+    fn reveal_widget_scrolls_the_containing_viewport_and_handles_edges() {
+        use crate::layout::{LayoutNode, LayoutTree};
+        let mk = |id: u64, y: f32, h: f32| LayoutNode {
+            id,
+            rect: Rect::from_min_size(Pos2::new(0.0, y), Vec2::new(400.0, h)),
+            children: Vec::new(),
+            galley: None,
+            image_key: None,
+            scroll_content: None,
+        };
+        // A 300px viewport holding 1000px of content, with target widget at y=700.
+        let inner = LayoutNode {
+            id: 2,
+            rect: Rect::from_min_size(Pos2::new(0.0, 10.0), Vec2::new(400.0, 1000.0)),
+            children: vec![mk(42, 690.0, 40.0)],
+            galley: None,
+            image_key: None,
+            scroll_content: None,
+        };
+        let root = LayoutNode {
+            id: 1,
+            rect: Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0)),
+            children: vec![inner],
+            galley: None,
+            image_key: None,
+            scroll_content: Some(1020.0),
+        };
+        let tree = WidgetNode {
+            id: 1,
+            tag: "Page".into(),
+            key: None,
+            props: BTreeMap::new(),
+            children: Vec::new(),
+        };
+        let cache = PageCache {
+            tab_id: 1,
+            epoch: 1,
+            dark: false,
+            style: UiStyle::Material,
+            region: RegionStyle::Classic,
+            images_version: 0,
+            viewport: Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0)),
+            tree,
+            layout: LayoutTree {
+                root,
+                animated: false,
+            },
+        };
+        let mut state = PageState::default();
+        assert!(reveal_widget(&cache, &mut state, 42));
+        let off = *state.scroll.get(&1).expect("scroll offset stored");
+        let max = 1020.0 - 300.0;
+        // Target absolute y = 10 + 690 = 700; desired = 700 - 300*0.42 = 574.
+        assert!((off - 574.0).abs() < 0.01, "offset was {off}");
+        assert!(off >= 0.0 && off <= max);
+        // Unknown widget is reported without touching scroll state.
+        let mut untouched = PageState::default();
+        assert!(!reveal_widget(&cache, &mut untouched, 99));
+        assert!(untouched.scroll.is_empty());
+    }
 }

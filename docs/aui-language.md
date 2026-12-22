@@ -171,7 +171,7 @@ AuraUI 使用与 Flutter 相近的**约束布局**：
 
 文本字重映射到 Plus Jakarta Sans 的 5 个静态字重（400/500/600/700/800）：≥750 → 800，≥650 → 700，≥550 → 600，≥450 → 500，其余 400。`sans` 的 `italic` 目前不单独渲染（没有捆绑斜体无衬线字体）；`serif`（Instrument Serif）支持 `italic`。
 
-**内置图标（41 个）**：`arrow-left`, `arrow-right`, `arrow-up-right`, `reload`, `x`, `plus`, `minus`, `search`, `home`, `star`, `star-filled`, `bookmark`, `clock`, `settings`, `sidebar`, `globe`, `lock`, `info`, `alert`, `check`, `chevron-left`, `chevron-right`, `chevron-down`, `chevron-up`, `book`, `leaf`, `sparkles`, `sun`, `moon`, `trash`, `copy`, `external`, `folder`, `compass`, `layers`, `edit`, `more`, `shield`, `code`, `terminal`, `image`。它们是用 24×24 网格手绘的矢量笔画，不依赖图标字体或网络资源。
+**内置图标（46 个）**：`arrow-left`, `arrow-right`, `arrow-up-right`, `reload`, `x`, `plus`, `minus`, `search`, `home`, `star`, `star-filled`, `bookmark`, `clock`, `settings`, `sidebar`, `globe`, `lock`, `info`, `alert`, `check`, `chevron-left`, `chevron-right`, `chevron-down`, `chevron-up`, `book`, `leaf`, `sparkles`, `sun`, `moon`, `trash`, `copy`, `external`, `folder`, `compass`, `layers`, `edit`, `more`, `shield`, `code`, `terminal`, `image`, `play`, `pause`, `rotate`, `eye-off`, `keyboard`。它们是用 24×24 网格手绘的矢量笔画，不依赖图标字体或网络资源。
 
 ### 4.3 交互组件
 
@@ -183,7 +183,7 @@ AuraUI 使用与 Flutter 相近的**约束布局**：
 | `TextField` | `value: string = ""`; `placeholder`; `onChange(v: string)`（每次编辑）; `onSubmit(v: string)`（按 Enter）; `width`（`auto` 在有界时填满可用宽度）; `icon`; `secure: bool = false`; `disabled`; `size: 11..36 = 15`; `autofocus: bool = false` |
 | `Checkbox` | `checked: bool = false`; `label`; `onChange(v: boolean)`; `disabled` |
 | `Switch` | `checked: bool = false`; `label`; `onChange(v: boolean)`; `disabled` |
-| `Chip` | `text`（必填）; `icon`; `active: bool = false`; `onTap`（可选；没有则纯展示） |
+| `Chip` | `text`（必填）; `icon`; `active: bool = false`; `disabled: bool = false`（禁用时不触发 `onTap`，呈现柔和禁用态）; `onTap`（可选；没有则纯展示） |
 
 交互细节：
 

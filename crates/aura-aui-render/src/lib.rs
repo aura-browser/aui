@@ -17,7 +17,8 @@ pub use layout::{
 };
 pub use motifs::{paint_glass_rim, paint_rounded_gradient, paint_soft_glow, paint_watermark};
 pub use page::{
-    build_page_cache, draw_page, keyboard_scroll, mask_rounded_corners, mask_rounded_corners_solid,
-    paint_linear_gradient, paint_soft_shadow, PageCache, PageState,
+    build_page_cache, draw_page, find_widgets, keyboard_scroll, mask_rounded_corners,
+    mask_rounded_corners_solid, paint_linear_gradient, paint_soft_shadow, reveal_widget, PageCache,
+    PageState,
 };
 pub use theme::{ChromeTheme, LayoutTheme};
