@@ -451,5 +451,7 @@ mod tests {
         }
         assert_eq!(UiStyle::parse("nonsense"), UiStyle::Material);
         assert_eq!(RegionStyle::parse("nonsense"), RegionStyle::Japanese);
+        assert_eq!(UiStyle::default(), UiStyle::Material);
+        assert_eq!(RegionStyle::default(), RegionStyle::Japanese);
     }
 }
