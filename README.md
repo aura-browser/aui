@@ -78,6 +78,19 @@ their property ranges, layout rules, theme tokens, diagnostics and runtime
 validation. `aura-aui` 41 icons are hand-drawn vector strokes on a 24×24 grid
 (`crates/aura-aui-render/src/icons.rs`); no icon fonts or network assets.
 
+## Design languages & regional themes
+
+The renderer supports two design languages through `UiStyle` — **Material**
+(Material 3: tonal surfaces, pill controls, flat depth) and **Glass**
+(Liquid Glass: translucent rounded panels, smooth mesh gradients, specular
+rims, aurora glows) — combined with four `RegionStyle` palettes/configs:
+**Classic** (sage and paper), **Chinese** (新中式: rice paper, cinnabar seal,
+moon gate, clouds, ink-wash hills), **Japanese** (和モダン: washi, indigo,
+sakura sun, seigaiha waves) and **British** (racing green, parchment, brass,
+whisper tartan, double rules and a crown crest). `ChromeTheme::new_styled`
+and `LayoutTheme::new_styled` carry both axes; `motifs.rs` provides the shared
+surface ornaments.
+
 ## Fonts
 
 Bundled in `assets/fonts/` under the SIL Open Font License 1.1 (license files
@@ -85,6 +98,7 @@ included):
 
 - **Plus Jakarta Sans** — Regular / Medium / SemiBold / Bold / ExtraBold (UI + body text)
 - **Instrument Serif** — Regular / Italic (editorial display headings)
+- **Liberation Serif** — Regular / Bold / Italic (British regional display serif)
 - Monospace uses egui's bundled *Hack*.
 
 A system CJK font is auto-detected for Chinese/Japanese/Korean fallback
@@ -93,7 +107,7 @@ A system CJK font is auto-detected for Chinese/Japanese/Korean fallback
 ## Build & test
 
 ```bash
-cargo test            # 24 tests: parser/codegen/schema/widget + layout engine
+cargo test            # 26 tests: parser/codegen/schema/widget, layout engine, themes
 cargo check
 ```
 
