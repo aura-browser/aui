@@ -15,7 +15,7 @@ pub use host::{AuiHost, HostImage, NullHost, RenderImage};
 pub use layout::{
     font_family, font_family_for, layout_page, Constraints, ImageInfo, LayoutNode, LayoutTree,
 };
-pub use motifs::{paint_glass_rim, paint_soft_glow, paint_watermark};
+pub use motifs::{paint_glass_rim, paint_rounded_gradient, paint_soft_glow, paint_watermark};
 pub use page::{
     build_page_cache, draw_page, keyboard_scroll, mask_rounded_corners, mask_rounded_corners_solid,
     paint_linear_gradient, paint_soft_shadow, PageCache, PageState,

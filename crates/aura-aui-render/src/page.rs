@@ -5,7 +5,7 @@
 use crate::host::{AuiHost, HostImage};
 use crate::icons::paint_icon;
 use crate::layout::{font_family_for, LayoutNode, LayoutTree};
-use crate::motifs::{paint_glass_rim, paint_soft_glow, paint_watermark};
+use crate::motifs::{paint_glass_rim, paint_rounded_gradient, paint_soft_glow, paint_watermark};
 use crate::theme::{mix, with_alpha, ChromeTheme};
 use aura_aui::theme::{RegionStyle, UiStyle};
 use aura_aui::widget::{CallbackArg, WidgetNode};
@@ -710,21 +710,6 @@ impl<'a> DrawCtx<'a> {
         if let Some(colors) = widget.colors_prop("gradient") {
             let cols: Vec<Color32> = colors.iter().map(|c| crate::theme::c32(*c)).collect();
             paint_linear_gradient(&p, rect, &cols, false);
-            if self.theme.style == UiStyle::Glass {
-                let sheen = Rect::from_min_size(
-                    rect.min,
-                    Vec2::new(rect.width(), (rect.height() * 0.55).max(8.0)),
-                );
-                paint_linear_gradient(
-                    &p,
-                    sheen,
-                    &[
-                        with_alpha(Color32::WHITE, if self.theme.dark { 26 } else { 78 }),
-                        with_alpha(Color32::WHITE, 0),
-                    ],
-                    true,
-                );
-            }
             if radius > 0.5 {
                 // A gradient can't be clipped to a rounded rect with a plain
                 // fill, so paint the gradient square and mask the four corner
@@ -742,30 +727,28 @@ impl<'a> DrawCtx<'a> {
                 } else {
                     mix(bg, Color32::WHITE, 0.10)
                 };
-                bg = with_alpha(tinted, if self.theme.dark { 218 } else { 222 });
+                bg = with_alpha(tinted, if self.theme.dark { 212 } else { 216 });
             }
-            p.rect_filled(rect, cr, bg);
-            if self.theme.style == UiStyle::Glass && rect.height() > 18.0 {
-                // Glossy top wash over glass cards.
-                let sheen_h = (rect.height() * 0.42).clamp(6.0, 120.0);
-                let sheen = Rect::from_min_size(rect.min, Vec2::new(rect.width(), sheen_h));
-                let old = p.clip_rect();
-                // Keep the sheen inside the rounded silhouette.
-                let inset_clip = rect;
-                let q = p.with_clip_rect(old.intersect(inset_clip));
-                let cr2 = CornerRadius::same(radius.round().clamp(0.0, 255.0) as u8);
-                // Approximate the rounded clip by painting the sheen with a
-                // rounded mesh: easiest is a rounded translucent fill on top.
-                q.rect_filled(
-                    sheen,
-                    CornerRadius {
-                        nw: cr2.nw,
-                        ne: cr2.ne,
-                        sw: 0,
-                        se: 0,
-                    },
-                    with_alpha(Color32::WHITE, if self.theme.dark { 14 } else { 46 }),
+            if self.theme.style == UiStyle::Glass && rect.height() > 14.0 {
+                let top = with_alpha(
+                    mix(
+                        bg,
+                        Color32::WHITE,
+                        if self.theme.dark { 0.12 } else { 0.24 },
+                    ),
+                    bg.a(),
                 );
+                let bottom = with_alpha(
+                    mix(
+                        bg,
+                        self.theme.accent_soft,
+                        if self.theme.dark { 0.05 } else { 0.07 },
+                    ),
+                    bg.a(),
+                );
+                paint_rounded_gradient(&p, rect, radius, top, bottom);
+            } else {
+                p.rect_filled(rect, cr, bg);
             }
         }
         if let Some(border) = widget.color_prop("border") {
@@ -1149,27 +1132,27 @@ impl<'a> DrawCtx<'a> {
         }
         if bg.a() > 0 {
             let fill = if self.theme.style == UiStyle::Glass && bg.a() == 255 {
-                with_alpha(bg, if self.theme.dark { 230 } else { 238 })
+                let alpha = match variant {
+                    "primary" | "danger" => 236,
+                    "secondary" => 204,
+                    _ => 222,
+                };
+                with_alpha(bg, alpha)
             } else {
                 bg
             };
-            p.rect_filled(rect, cr, fill);
             if self.theme.style == UiStyle::Glass {
-                // Glossy upper half like light catching a glass bead.
-                let sheen = Rect::from_min_size(
-                    rect.min,
-                    Vec2::new(rect.width(), (rect.height() * 0.5).max(2.0)),
+                let top = with_alpha(
+                    mix(
+                        fill,
+                        Color32::WHITE,
+                        if self.theme.dark { 0.14 } else { 0.26 },
+                    ),
+                    fill.a(),
                 );
-                p.rect_filled(
-                    sheen,
-                    CornerRadius {
-                        nw: cr.nw,
-                        ne: cr.ne,
-                        sw: 0,
-                        se: 0,
-                    },
-                    with_alpha(Color32::WHITE, if self.theme.dark { 18 } else { 52 }),
-                );
+                paint_rounded_gradient(&p, rect, radius, top, fill);
+            } else {
+                p.rect_filled(rect, cr, fill);
             }
         }
         if let Some(b) = border {
@@ -1330,7 +1313,19 @@ impl<'a> DrawCtx<'a> {
                 );
             }
         }
-        p.rect_filled(rect, cr, bg);
+        if glass {
+            let top = with_alpha(
+                mix(
+                    bg,
+                    Color32::WHITE,
+                    if self.theme.dark { 0.10 } else { 0.22 },
+                ),
+                bg.a(),
+            );
+            paint_rounded_gradient(&p, rect, radius, top, bg);
+        } else {
+            p.rect_filled(rect, cr, bg);
+        }
         p.rect_stroke(
             rect,
             cr,
@@ -1672,7 +1667,16 @@ impl<'a> DrawCtx<'a> {
             } else {
                 mix(bg, Color32::WHITE, 0.18)
             };
-            p.rect_filled(rect, cr, with_alpha(tint, 222));
+            let tint = with_alpha(tint, 222);
+            let top = with_alpha(
+                mix(
+                    tint,
+                    Color32::WHITE,
+                    if self.theme.dark { 0.14 } else { 0.24 },
+                ),
+                tint.a(),
+            );
+            paint_rounded_gradient(&p, rect, radius, top, tint);
             paint_glass_rim(&p, rect, radius, self.theme, 0.9);
         } else {
             p.rect_filled(rect, cr, bg);
@@ -1750,25 +1754,16 @@ impl<'a> DrawCtx<'a> {
         let p = clip_painter(&self.painter, clip.intersect(rect));
         let radius = rect.height() * 0.5;
         let cr = CornerRadius::same(radius.round().clamp(0.0, 255.0) as u8);
-        p.rect_filled(rect, cr, bg);
         if glass {
-            if active {
-                // Top gloss on the active glass chip.
-                let sheen = Rect::from_min_size(
-                    rect.min,
-                    Vec2::new(rect.width(), (rect.height() * 0.5).max(2.0)),
-                );
-                p.rect_filled(
-                    sheen,
-                    CornerRadius {
-                        nw: cr.nw,
-                        ne: cr.ne,
-                        sw: 0,
-                        se: 0,
-                    },
-                    with_alpha(Color32::WHITE, if self.theme.dark { 18 } else { 50 }),
-                );
-            }
+            let top = with_alpha(
+                mix(
+                    bg,
+                    Color32::WHITE,
+                    if self.theme.dark { 0.14 } else { 0.24 },
+                ),
+                bg.a(),
+            );
+            paint_rounded_gradient(&p, rect, radius, top, bg);
             paint_glass_rim(
                 &p,
                 rect,
@@ -1776,7 +1771,10 @@ impl<'a> DrawCtx<'a> {
                 self.theme,
                 if active { 0.95 } else { 0.75 },
             );
-        } else if let Some(b) = border {
+        } else {
+            p.rect_filled(rect, cr, bg);
+        }
+        if let Some(b) = border {
             p.rect_stroke(rect, cr, Stroke::new(1.0_f32, b), StrokeKind::Inside);
         }
         let icon = widget.str_prop("icon");

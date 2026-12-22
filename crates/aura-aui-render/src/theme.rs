@@ -196,41 +196,41 @@ impl ChromeTheme {
             }
             UiStyle::Glass => {
                 let canvas = layout.bg;
-                let canvas_top = mix(layout.bg, layout.sky, if dark { 0.24 } else { 0.34 });
+                let canvas_top = mix(layout.bg, layout.sky, if dark { 0.45 } else { 0.58 });
                 let canvas_bottom = mix(
                     layout.bg,
                     layout.accent_soft,
-                    if dark { 0.30 } else { 0.26 },
+                    if dark { 0.50 } else { 0.62 },
                 );
                 let sb_top = with_alpha(
                     mix(
                         layout.surface,
                         layout.accent_soft,
-                        if dark { 0.35 } else { 0.42 },
+                        if dark { 0.42 } else { 0.50 },
                     ),
-                    if dark { 208 } else { 202 },
+                    if dark { 200 } else { 184 },
                 );
                 let sb_bottom = with_alpha(
-                    mix(layout.surface, layout.sky, if dark { 0.35 } else { 0.38 }),
-                    if dark { 194 } else { 184 },
+                    mix(layout.surface, layout.sky, if dark { 0.45 } else { 0.50 }),
+                    if dark { 188 } else { 168 },
                 );
                 let tab_active = with_alpha(
                     mix(
                         layout.surface,
                         layout.accent_soft,
-                        if dark { 0.52 } else { 0.55 },
+                        if dark { 0.55 } else { 0.60 },
                     ),
-                    if dark { 232 } else { 234 },
+                    if dark { 234 } else { 234 },
                 );
                 let tab_hover =
-                    Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 28 } else { 84 });
+                    Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 30 } else { 96 });
                 let glass = with_alpha(
                     mix(
                         layout.surface,
                         layout.accent_soft,
-                        if dark { 0.22 } else { 0.24 },
+                        if dark { 0.28 } else { 0.30 },
                     ),
-                    if dark { 196 } else { 210 },
+                    if dark { 200 } else { 202 },
                 );
                 (
                     canvas,
@@ -261,8 +261,16 @@ impl ChromeTheme {
             shadow,
             highlight,
             glow_a: layout.accent,
-            glow_b: layout.warm,
-            glow_c: layout.sky,
+            glow_b: if style == UiStyle::Glass {
+                mix(layout.warm, layout.danger, 0.12)
+            } else {
+                layout.warm
+            },
+            glow_c: if style == UiStyle::Glass {
+                mix(layout.sky, layout.accent, 0.55)
+            } else {
+                layout.sky
+            },
             bg: layout.bg,
             surface: layout.surface,
             surface2: layout.surface2,

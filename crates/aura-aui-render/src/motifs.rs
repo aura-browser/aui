@@ -6,6 +6,7 @@
 
 use crate::theme::{with_alpha, ChromeTheme};
 use aura_aui::theme::RegionStyle;
+use egui::epaint::{Mesh, Vertex, WHITE_UV};
 use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Shape, Stroke, StrokeKind};
 
 /// A thin specular rim plus a top highlight — the signature of a glass panel.
@@ -291,4 +292,119 @@ pub fn paint_soft_glow(painter: &Painter, center: Pos2, radius: f32, color: Colo
             );
         }
     }
+}
+
+/// Paint a vertical two-color gradient clipped to a rounded rectangle.
+/// egui's mesh gradients are square, so this builds a small rounded-rect
+/// triangle fan with per-vertex colors — used for all Liquid Glass surfaces.
+pub fn paint_rounded_gradient(
+    painter: &Painter,
+    rect: Rect,
+    radius: f32,
+    top: Color32,
+    bottom: Color32,
+) {
+    if !rect.is_positive() {
+        return;
+    }
+    if rect.width() < 1.0 || rect.height() < 1.0 {
+        return;
+    }
+    let r = radius.clamp(0.0, rect.width().min(rect.height()) * 0.5);
+    if r <= 0.5 || top == bottom {
+        if top == bottom {
+            painter.rect_filled(
+                rect,
+                CornerRadius::same(r.round().clamp(0.0, 255.0) as u8),
+                top,
+            );
+            return;
+        }
+    }
+    let lerp_color = |a: Color32, b: Color32, t: f32| -> Color32 {
+        let t = t.clamp(0.0, 1.0);
+        let f = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+        Color32::from_rgba_unmultiplied(
+            f(a.r(), b.r()),
+            f(a.g(), b.g()),
+            f(a.b(), b.b()),
+            f(a.a(), b.a()),
+        )
+    };
+    let mut pts: Vec<Pos2> = Vec::new();
+    let seg = 8usize;
+    let arc = |c: Pos2, a0: f32, a1: f32, pts: &mut Vec<Pos2>| {
+        for i in 0..=seg {
+            let a = a0 + (a1 - a0) * i as f32 / seg as f32;
+            pts.push(Pos2::new(c.x + r * a.cos(), c.y + r * a.sin()));
+        }
+    };
+    if r > 0.5 {
+        arc(
+            Pos2::new(rect.left() + r, rect.top() + r),
+            std::f32::consts::PI,
+            1.5 * std::f32::consts::PI,
+            &mut pts,
+        );
+        arc(
+            Pos2::new(rect.right() - r, rect.top() + r),
+            1.5 * std::f32::consts::PI,
+            2.0 * std::f32::consts::PI,
+            &mut pts,
+        );
+        for i in 1..8 {
+            let t = i as f32 / 8.0;
+            pts.push(Pos2::new(
+                rect.right(),
+                rect.top() + r + (rect.height() - 2.0 * r) * t,
+            ));
+        }
+        arc(
+            Pos2::new(rect.right() - r, rect.bottom() - r),
+            0.0,
+            0.5 * std::f32::consts::PI,
+            &mut pts,
+        );
+        arc(
+            Pos2::new(rect.left() + r, rect.bottom() - r),
+            0.5 * std::f32::consts::PI,
+            std::f32::consts::PI,
+            &mut pts,
+        );
+        for i in 1..8 {
+            let t = 1.0 - i as f32 / 8.0;
+            pts.push(Pos2::new(
+                rect.left(),
+                rect.top() + r + (rect.height() - 2.0 * r) * t,
+            ));
+        }
+    } else {
+        pts.push(rect.left_top());
+        pts.push(rect.right_top());
+        pts.push(rect.right_bottom());
+        pts.push(rect.left_bottom());
+    }
+    let h = rect.height();
+    let color_at = |y: f32| -> Color32 { lerp_color(top, bottom, (y - rect.top()) / h) };
+    let mut mesh = Mesh::default();
+    let center = rect.center();
+    mesh.vertices.push(Vertex {
+        pos: center,
+        uv: WHITE_UV,
+        color: lerp_color(top, bottom, 0.5),
+    });
+    for pt in &pts {
+        mesh.vertices.push(Vertex {
+            pos: *pt,
+            uv: WHITE_UV,
+            color: color_at(pt.y),
+        });
+    }
+    let n = pts.len() as u32;
+    for i in 0..n {
+        let a = 1 + i;
+        let b = 1 + (i + 1) % n;
+        mesh.indices.extend_from_slice(&[0, a, b]);
+    }
+    painter.add(Shape::mesh(mesh));
 }
