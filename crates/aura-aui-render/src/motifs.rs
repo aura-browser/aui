@@ -276,19 +276,37 @@ pub fn paint_watermark(painter: &Painter, rect: Rect, theme: &ChromeTheme, stren
     }
 }
 
-/// Soft radial glow approximated with stacked translucent circles.
+/// Smooth radial glow rendered as a single triangle-fan mesh: the center
+/// carries the tinted alpha and the rim is fully transparent (premultiplied
+/// zero), so there are no banding rings from stacked circles.
 pub fn paint_soft_glow(painter: &Painter, center: Pos2, radius: f32, color: Color32, alpha: f32) {
-    let layers = 12;
-    for i in (1..=layers).rev() {
-        let t = i as f32 / layers as f32;
-        let r = radius * t;
-        let falloff = (1.0 - t).powf(1.35);
-        let a = (alpha * falloff).clamp(0.0, 255.0) as u8;
-        if a > 0 {
-            let [cr, cg, cb, _] = color.to_srgba_unmultiplied();
-            painter.circle_filled(center, r, Color32::from_rgba_unmultiplied(cr, cg, cb, a));
-        }
+    if radius <= 0.5 || alpha <= 0.5 {
+        return;
     }
+    let [r, g, b, _] = color.to_srgba_unmultiplied();
+    let center_col = Color32::from_rgba_unmultiplied(r, g, b, alpha.clamp(0.0, 255.0) as u8);
+    let edge = Color32::from_rgba_premultiplied(0, 0, 0, 0);
+    let mut mesh = Mesh::default();
+    mesh.vertices.push(Vertex {
+        pos: center,
+        uv: WHITE_UV,
+        color: center_col,
+    });
+    let segs = 48u32;
+    for i in 0..segs {
+        let ang = i as f32 / segs as f32 * std::f32::consts::TAU;
+        mesh.vertices.push(Vertex {
+            pos: Pos2::new(center.x + radius * ang.cos(), center.y + radius * ang.sin()),
+            uv: WHITE_UV,
+            color: edge,
+        });
+    }
+    for i in 0..segs {
+        let a = 1 + i;
+        let b = 1 + (i + 1) % segs;
+        mesh.indices.extend_from_slice(&[0, a, b]);
+    }
+    painter.add(Shape::mesh(mesh));
 }
 
 /// Paint a vertical two-color gradient clipped to a rounded rectangle.
@@ -301,22 +319,17 @@ pub fn paint_rounded_gradient(
     top: Color32,
     bottom: Color32,
 ) {
-    if !rect.is_positive() {
-        return;
-    }
-    if rect.width() < 1.0 || rect.height() < 1.0 {
+    if !rect.is_positive() || rect.width() < 1.0 || rect.height() < 1.0 {
         return;
     }
     let r = radius.clamp(0.0, rect.width().min(rect.height()) * 0.5);
-    if r <= 0.5 || top == bottom {
-        if top == bottom {
-            painter.rect_filled(
-                rect,
-                CornerRadius::same(r.round().clamp(0.0, 255.0) as u8),
-                top,
-            );
-            return;
-        }
+    if top == bottom {
+        painter.rect_filled(
+            rect,
+            CornerRadius::same(r.round().clamp(0.0, 255.0) as u8),
+            top,
+        );
+        return;
     }
     // Interpolate premultiplied arrays directly: mesh vertex colors are
     // premultiplied, so no extra multiplication is applied to translucent
