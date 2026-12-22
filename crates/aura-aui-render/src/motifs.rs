@@ -348,7 +348,6 @@ pub fn paint_archive_watermark(painter: &Painter, rect: Rect, theme: &ChromeThem
     }
 
     // ---- Halftone dot fade along the lower-right corner --------------
-    let dot_col = with_alpha(ink_brass, a(44.0));
     let region_w = (w * 0.34).clamp(110.0, 360.0);
     let region_h = (h * 0.34).clamp(100.0, 300.0);
     let x0 = rect.right() - region_w;
