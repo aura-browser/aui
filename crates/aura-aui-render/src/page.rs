@@ -653,17 +653,9 @@ impl<'a> DrawCtx<'a> {
                     );
                 }
                 UiStyle::Material => {
-                    // Material You tonal shapes: flat, generous, calm.
-                    p.circle_filled(
-                        Pos2::new(rect.right() - 26.0, rect.top() + 8.0),
-                        176.0,
-                        with_alpha(self.theme.accent_soft, if dark { 130 } else { 150 }),
-                    );
-                    p.circle_filled(
-                        Pos2::new(rect.left() + 4.0, rect.bottom() + 26.0),
-                        140.0,
-                        with_alpha(self.theme.sky, if dark { 130 } else { 140 }),
-                    );
+                    // Material keeps the page as clean tonal paper; regional
+                    // motifs and content provide the character (no large
+                    // decorative blobs).
                 }
             }
             paint_watermark(&p, rect, self.theme, 1.0);
