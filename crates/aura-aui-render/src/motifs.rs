@@ -210,46 +210,47 @@ pub fn paint_watermark(painter: &Painter, rect: Rect, theme: &ChromeTheme, stren
             ));
         }
         RegionStyle::British => {
-            // Quiet tartan bands.
-            let band = with_alpha(theme.accent, a(if dark { 30.0 } else { 22.0 }));
-            let line = with_alpha(theme.warm, a(if dark { 34.0 } else { 28.0 }));
-            let spacing = 64.0;
-            let mut x = rect.left() + 18.0;
+            // Whisper-quiet tartan bands: a suggestion of tweed, never a
+            // tablecloth — the page copy must stay effortless to read.
+            let band = with_alpha(theme.accent, a(if dark { 15.0 } else { 9.0 }));
+            let line = with_alpha(theme.warm, a(if dark { 22.0 } else { 14.0 }));
+            let spacing = 92.0;
+            let mut x = rect.left() + 22.0;
             while x < rect.right() {
                 p.rect_filled(
                     Rect::from_min_max(
                         Pos2::new(x, rect.top()),
-                        Pos2::new((x + 18.0).min(rect.right()), rect.bottom()),
+                        Pos2::new((x + 14.0).min(rect.right()), rect.bottom()),
                     ),
                     0.0,
                     band,
                 );
-                if x + 40.0 < rect.right() {
+                if x + 32.0 < rect.right() {
                     p.line_segment(
                         [
-                            Pos2::new(x + 40.0, rect.top()),
-                            Pos2::new(x + 40.0, rect.bottom()),
+                            Pos2::new(x + 32.0, rect.top()),
+                            Pos2::new(x + 32.0, rect.bottom()),
                         ],
                         Stroke::new(1.0_f32, line),
                     );
                 }
                 x += spacing;
             }
-            let mut y = rect.top() + 24.0;
+            let mut y = rect.top() + 26.0;
             while y < rect.bottom() {
                 p.rect_filled(
                     Rect::from_min_max(
                         Pos2::new(rect.left(), y),
-                        Pos2::new(rect.right(), (y + 16.0).min(rect.bottom())),
+                        Pos2::new(rect.right(), (y + 12.0).min(rect.bottom())),
                     ),
                     0.0,
                     band,
                 );
-                if y + 36.0 < rect.bottom() {
+                if y + 28.0 < rect.bottom() {
                     p.line_segment(
                         [
-                            Pos2::new(rect.left(), y + 36.0),
-                            Pos2::new(rect.right(), y + 36.0),
+                            Pos2::new(rect.left(), y + 28.0),
+                            Pos2::new(rect.right(), y + 28.0),
                         ],
                         Stroke::new(1.0_f32, line),
                     );
