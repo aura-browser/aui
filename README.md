@@ -8,8 +8,10 @@ TypeLua logic.
 
 This repository is the standalone **AUI rendering engine**. It is one of three
 component repositories composed by the umbrella project
-[`aura`](https://example.invalid/aura); the other two are `aura-logic`
-(TypeLua logic engine) and `aura-browser` (browser engine). It has no
+[`aura`](https://github.com/aura-browser/aura):
+[`aui`](https://github.com/aura-browser/aui) (this repo),
+[`logic`](https://github.com/aura-browser/logic) (TypeLua logic engine) and
+[`browser`](https://github.com/aura-browser/browser) (browser engine). It has no
 dependency on either: any host implements the small [`AuiHost`] trait to
 provide images and receive callbacks/link clicks.
 
