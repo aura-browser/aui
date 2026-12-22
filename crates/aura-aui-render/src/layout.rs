@@ -1533,7 +1533,7 @@ mod tests {
 
     #[test]
     fn wrap_breaks_into_rows_using_available_width() {
-        let item = |i: usize| {
+        let item = |_i: usize| {
             n(
                 "SizedBox",
                 vec![
